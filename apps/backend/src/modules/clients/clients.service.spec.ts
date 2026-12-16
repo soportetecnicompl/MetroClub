@@ -11,7 +11,9 @@ describe('ClientsService', () => {
     whatsAppMessage: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
-  let loyaltyService: { calculateEarnings: jest.Mock };
+  let loyaltyService: { listClientBenefits: jest.Mock };
+  let visitsService: { claimCode: jest.Mock; registerInvoiceVisit: jest.Mock };
+  let cardsService: { resolveClient: jest.Mock };
   let walletService: { issuePasses: jest.Mock; pushUpdate: jest.Mock };
   let whatsappService: { schedulePostVisitMessage: jest.Mock };
 
@@ -24,7 +26,9 @@ describe('ClientsService', () => {
       whatsAppMessage: { findMany: jest.fn() },
       $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
     };
-    loyaltyService = { calculateEarnings: jest.fn() };
+    loyaltyService = { listClientBenefits: jest.fn().mockResolvedValue([]) };
+    visitsService = { claimCode: jest.fn(), registerInvoiceVisit: jest.fn() };
+    cardsService = { resolveClient: jest.fn() };
     walletService = { issuePasses: jest.fn(), pushUpdate: jest.fn() };
     whatsappService = { schedulePostVisitMessage: jest.fn() };
 
@@ -33,6 +37,8 @@ describe('ClientsService', () => {
       loyaltyService as never,
       walletService as never,
       whatsappService as never,
+      visitsService as never,
+      cardsService as never,
     );
   });
 
@@ -62,42 +68,51 @@ describe('ClientsService', () => {
   });
 
   describe('registerVisit', () => {
-    it('suma sellos/puntos, refresca el wallet pass y agenda el WhatsApp post-visita (RF-04/RF-05/RF-11)', async () => {
+    beforeEach(() => {
       prisma.client.findUnique.mockResolvedValue({ id: 'client-1', isDeleted: false });
-      loyaltyService.calculateEarnings.mockResolvedValue({ stampsEarned: 1, pointsEarned: 3 });
-      prisma.visit.create.mockResolvedValue({ id: 'visit-1' });
-      const updatedClient = { id: 'client-1', stamps: 1, points: 3 };
-      prisma.client.update.mockResolvedValue(updatedClient);
+    });
 
-      const result = await service.registerVisit('client-1', { complexId: 'complex-1', amountSpent: 35 });
+    it('suma la visita quemando el QR único del boleto/factura', async () => {
+      visitsService.claimCode.mockResolvedValue({ client: { stamps: 4 } });
 
-      expect(prisma.client.update).toHaveBeenCalledWith({
-        where: { id: 'client-1' },
-        data: {
-          stamps: { increment: 1 },
-          points: { increment: 3 },
-          totalSpent: { increment: 35 },
-          lastVisitAt: expect.any(Date),
-        },
-      });
-      expect(walletService.pushUpdate).toHaveBeenCalledWith('client-1');
-      expect(whatsappService.schedulePostVisitMessage).toHaveBeenCalledWith('client-1');
-      expect(result).toEqual(updatedClient);
+      await service.registerVisit('client-1', { complexId: 'complex-1', purchaseCode: 'MV-ABCD-EFGH-JK' });
+
+      expect(visitsService.claimCode).toHaveBeenCalledWith('MV-ABCD-EFGH-JK', 'client-1', 'CAJA_QR');
+    });
+
+    it('suma la visita con el número de factura que digita el cajero', async () => {
+      visitsService.registerInvoiceVisit.mockResolvedValue({ client: { stamps: 4 } });
+
+      await service.registerVisit('client-1', { complexId: 'complex-1', invoiceNumber: 'F-001', amountSpent: 120 }, 'staff-1');
+
+      expect(visitsService.registerInvoiceVisit).toHaveBeenCalledWith(
+        'client-1',
+        { complexId: 'complex-1', invoiceNumber: 'F-001', amount: 120 },
+        'staff-1',
+      );
+    });
+
+    it('rechaza sumar una visita sin compra que la respalde (ya no hay sellos "a mano")', async () => {
+      await expect(service.registerVisit('client-1', { complexId: 'complex-1' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(visitsService.claimCode).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si el cliente no existe o fue borrado', async () => {
       prisma.client.findUnique.mockResolvedValue(null);
 
-      await expect(service.registerVisit('client-x', { complexId: 'complex-1' })).rejects.toBeInstanceOf(
-        NotFoundException,
-      );
+      await expect(
+        service.registerVisit('client-x', { complexId: 'complex-1', purchaseCode: 'MV-AAAA' }),
+      ).rejects.toBeInstanceOf(NotFoundException);
     });
 
     it('lanza BadRequestException con mensaje claro si el complejo no es válido (en vez de un 500 genérico)', async () => {
-      prisma.client.findUnique.mockResolvedValue({ id: 'client-1', isDeleted: false });
       prisma.complex.findUnique.mockResolvedValue(null);
 
-      await expect(service.registerVisit('client-1', { complexId: '' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.registerVisit('client-1', { complexId: '', purchaseCode: 'MV-AAAA' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

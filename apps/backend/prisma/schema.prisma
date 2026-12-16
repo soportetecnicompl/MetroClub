@@ -26,6 +26,27 @@ enum RedemptionStatus {
   CANCELLED
 }
 
+/// Beneficio otorgado a un cliente al alcanzar un nivel o cada N visitas. Vence (ver expiresAt).
+enum BenefitStatus {
+  AVAILABLE
+  REDEEMED
+  EXPIRED
+  CANCELLED
+}
+
+/// Origen del código de compra que permite sumar una visita.
+enum PurchaseCodeSource {
+  TICKET
+  INVOICE
+  POS
+}
+
+enum PhysicalCardStatus {
+  UNASSIGNED
+  ACTIVE
+  BLOCKED
+}
+
 enum WalletPlatform {
   APPLE
   GOOGLE
@@ -107,6 +128,7 @@ model Complex {
   priceRules  PriceRule[]
   showtimes   Showtime[]
   tickets     Ticket[]
+  purchaseCodes PurchaseCode[]
 
   @@map("complexes")
 }
@@ -136,8 +158,13 @@ model Client {
   birthDate     DateTime?
   consentStatus ConsentStatus @default(GRANTED)
   consentAt     DateTime      @default(now())
+  /// Visitas acumuladas de por vida (cada una respaldada por una compra real). Define el nivel.
+  /// Ya NO se descuenta al canjear: los beneficios se otorgan aparte (ClientBenefit).
   stamps        Int           @default(0)
+  /// LEGADO: puntos por gasto (modelo anterior). Ya no se acumulan — se conserva solo por historial.
   points        Int           @default(0)
+  /// Últimos 4 dígitos de la identidad, usados como verificación al canjear (no se guarda la identidad completa).
+  dniLast4      String?
   /// Suma de lo gastado (L.) en todas sus visitas — para saber quién genera más ingresos,
   /// no solo quién viene más seguido (lifetime value).
   totalSpent    Decimal       @default(0) @db.Decimal(12, 2)
@@ -152,6 +179,9 @@ model Client {
   whatsappMessages WhatsAppMessage[]
   auditLogs        AuditLog[]
   tickets          Ticket[]
+  benefits         ClientBenefit[]
+  purchaseCodes    PurchaseCode[]
+  physicalCards    PhysicalCard[]
 
   @@map("clients")
 }
@@ -200,11 +230,17 @@ model Visit {
   pointsEarned Int      @default(0)
   amountSpent  Decimal? @db.Decimal(10, 2)
   channel      String   @default("NFC")
+  /// Día calendario de Honduras (YYYY-MM-DD). Único por cliente → tope de 1 visita al día,
+  /// garantizado por la base de datos (no solo por código). Null en visitas del modelo anterior.
+  visitDay     String?
   createdAt    DateTime @default(now())
 
-  client  Client  @relation(fields: [clientId], references: [id])
-  complex Complex @relation(fields: [complexId], references: [id])
+  client        Client          @relation(fields: [clientId], references: [id])
+  complex       Complex         @relation(fields: [complexId], references: [id])
+  purchaseCode  PurchaseCode?
+  benefits      ClientBenefit[]
 
+  @@unique([clientId, visitDay])
   @@map("visits")
 }
 
@@ -215,6 +251,12 @@ model LoyaltyRule {
   stampsPerVisit    Int      @default(1)
   pointsPerCurrency Decimal  @default(0) @db.Decimal(10, 2)
   currencyUnit      Decimal  @default(10) @db.Decimal(10, 2)
+  /// Días de vigencia por defecto de un beneficio desde que se otorga.
+  benefitValidityDays      Int @default(30)
+  /// Una función es de "baja demanda" si su ocupación (boletos vendidos / butacas) es ≤ este %.
+  lowDemandMaxOccupancyPct Int @default(40)
+  /// Días que tiene el cliente para escanear el QR de su boleto/factura después de la compra.
+  purchaseCodeValidityDays Int @default(7)
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -231,14 +273,118 @@ model Reward {
   pointsCost    Int?
   /// Valor en Lempiras del premio (p. ej. el precio de la entrada) — usado para decirle al
   /// cliente cuánto se ahorró al canjearlo (notificación de Wallet). Opcional.
+  /// Costo real para Metrocinemas de entregar el premio (usado en ROI).
   monetaryValue Decimal? @db.Decimal(10, 2)
+  /// Valor de venta independiente (precio normal al público) — base del ingreso diferido NIIF 15.
+  standaloneValue Decimal? @db.Decimal(10, 2)
+  /// Se otorga una vez al alcanzar este nivel...
+  tierId        String?
+  /// ...o se otorga cada N visitas (si además tiene tierId, solo desde ese nivel en adelante).
+  everyNVisits  Int?
+  /// Días de vigencia; null = usa benefitValidityDays de la regla activa.
+  validityDays  Int?
+  /// Solo se puede canjear en funciones de baja demanda.
+  lowDemandOnly Boolean  @default(false)
+  /// Días de la semana en que se puede canjear (0=domingo … 6=sábado). Vacío = cualquier día.
+  allowedWeekdays Int[]  @default([])
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  tier        Tier?           @relation(fields: [tierId], references: [id])
   redemptions Redemption[]
+  benefits    ClientBenefit[]
 
   @@map("rewards")
+}
+
+/// Nivel del programa según visitas acumuladas (p. ej. Bronce 0, Plata 5, Oro 12).
+model Tier {
+  id          String   @id @default(cuid())
+  name        String
+  minVisits   Int      @unique
+  description String?
+  color       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  rewards Reward[]
+
+  @@map("tiers")
+}
+
+/// Beneficio concreto en manos de un cliente: se otorga, vence a los N días y se canjea una sola vez.
+model ClientBenefit {
+  id                     String        @id @default(cuid())
+  clientId               String
+  rewardId               String
+  status                 BenefitStatus @default(AVAILABLE)
+  grantedAt              DateTime      @default(now())
+  expiresAt              DateTime
+  /// Visita que lo desbloqueó.
+  grantVisitId           String?
+  /// Valor de venta y costo congelados al otorgarse (NIIF 15 / ROI históricos estables).
+  standaloneValueAtGrant Decimal?      @db.Decimal(10, 2)
+  costAtGrant            Decimal?      @db.Decimal(10, 2)
+  redeemedAt             DateTime?
+  redemptionId           String?       @unique
+  /// Función en la que se usó (beneficios de baja demanda).
+  showtimeId             String?
+  complexId              String?
+  createdAt              DateTime      @default(now())
+
+  client     Client      @relation(fields: [clientId], references: [id])
+  reward     Reward      @relation(fields: [rewardId], references: [id])
+  grantVisit Visit?      @relation(fields: [grantVisitId], references: [id])
+  redemption Redemption? @relation(fields: [redemptionId], references: [id])
+
+  @@index([status, expiresAt])
+  @@index([clientId, status])
+  @@map("client_benefits")
+}
+
+/// QR único impreso en cada boleto o factura. Se "quema" al escanearse: una compra = una visita.
+model PurchaseCode {
+  id            String             @id @default(cuid())
+  code          String             @unique
+  source        PurchaseCodeSource
+  complexId     String
+  ticketId      String?            @unique
+  invoiceNumber String?
+  amount        Decimal?           @db.Decimal(10, 2)
+  createdById   String?
+  expiresAt     DateTime
+  claimedAt     DateTime?
+  clientId      String?
+  visitId       String?            @unique
+  createdAt     DateTime           @default(now())
+
+  complex Complex @relation(fields: [complexId], references: [id])
+  ticket  Ticket? @relation(fields: [ticketId], references: [id])
+  client  Client? @relation(fields: [clientId], references: [id])
+  visit   Visit?  @relation(fields: [visitId], references: [id])
+
+  @@unique([complexId, invoiceNumber])
+  @@map("purchase_codes")
+}
+
+/// Tarjeta física (PVC con QR y/o chip NTAG213) para clientes sin teléfono. Solo identifica:
+/// no guarda saldo. Para canjear se pide un dato extra (ver LoyaltyService.redeemBenefit).
+model PhysicalCard {
+  id         String             @id @default(cuid())
+  code       String             @unique
+  nfcUid     String?            @unique
+  clientId   String?
+  status     PhysicalCardStatus @default(UNASSIGNED)
+  assignedAt DateTime?
+  blockedAt  DateTime?
+  createdAt  DateTime           @default(now())
+
+  client Client? @relation(fields: [clientId], references: [id])
+
+  @@index([clientId])
+  @@map("physical_cards")
 }
 
 /// Canje de un premio por parte de un cliente
@@ -258,6 +404,7 @@ model Redemption {
   client  Client   @relation(fields: [clientId], references: [id])
   reward  Reward   @relation(fields: [rewardId], references: [id])
   complex Complex? @relation(fields: [complexId], references: [id])
+  benefit ClientBenefit?
 
   @@map("redemptions")
 }
@@ -462,6 +609,7 @@ model Ticket {
   reassignedTo      Ticket?                  @relation("TicketReassignment", fields: [reassignedToId], references: [id])
   reassignedFrom    Ticket?                  @relation("TicketReassignment")
   reassignmentOffer TicketReassignmentOffer?
+  purchaseCode      PurchaseCode?
 
   @@index([showtimeId])
   @@index([clientId])

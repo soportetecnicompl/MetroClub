@@ -180,16 +180,18 @@ td {
 
 .navbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 28px;
-  padding: 0 32px;
-  height: 64px;
+  gap: 8px 22px;
+  padding: 12px 32px;
+  min-height: 64px;
   background: var(--black-0);
   box-shadow: var(--shadow-4);
 }
 
 .navlink {
   font-size: 14px;
+  white-space: nowrap;
   color: var(--black-60);
   font-weight: 600;
   text-decoration: none;

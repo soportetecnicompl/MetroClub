@@ -14,6 +14,8 @@ const LINKS = [
   { href: '/roi', label: 'ROI de premios' },
   { href: '/complexes', label: 'Complejos' },
   { href: '/loyalty', label: 'Lealtad' },
+  { href: '/cards', label: 'Tarjetas físicas' },
+  { href: '/deferred-revenue', label: 'NIIF 15' },
   { href: '/templates', label: 'Plantillas WhatsApp' },
   { href: '/users', label: 'Usuarios y roles' },
 ];

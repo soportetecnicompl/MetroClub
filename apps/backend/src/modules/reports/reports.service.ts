@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { nextUnlock, resolveTier } from '../loyalty/loyalty-rules';
 import { PrismaService } from '../../prisma/prisma.service';
 
 interface Pagination {
@@ -194,7 +195,17 @@ export class ReportsService {
         take: limit,
         include: {
           client: { select: { id: true, name: true, whatsapp: true } },
-          reward: { select: { id: true, name: true, stampsCost: true, pointsCost: true, monetaryValue: true } },
+          reward: {
+            select: {
+              id: true,
+              name: true,
+              stampsCost: true,
+              pointsCost: true,
+              everyNVisits: true,
+              monetaryValue: true,
+              tier: { select: { name: true } },
+            },
+          },
           complex: { select: { id: true, name: true } },
         },
       }),
@@ -227,6 +238,7 @@ export class ReportsService {
       segmentCounts,
       clientsWithRedemptions,
       lifetimeRevenue,
+      benefitsOutstanding,
     ] = await Promise.all([
       this.prisma.client.count({ where: { isDeleted: false } }),
       this.prisma.visit.count({ where: visitWhere }),
@@ -262,6 +274,12 @@ export class ReportsService {
       this.prisma.client.count({ where: { isDeleted: false, redemptions: { some: {} } } }),
       // Valor de vida (L.) generado por toda la base — para medir el ROI real del programa.
       this.prisma.client.aggregate({ where: { isDeleted: false }, _sum: { totalSpent: true } }),
+      // Pasivo real del programa: beneficios otorgados, vigentes y sin canjear.
+      this.prisma.clientBenefit.aggregate({
+        where: { status: 'AVAILABLE', expiresAt: { gt: now } },
+        _count: true,
+        _sum: { standaloneValueAtGrant: true, costAtGrant: true },
+      }),
     ]);
 
     const clientsWithVisits = visitsByClient.length;
@@ -311,6 +329,13 @@ export class ReportsService {
       clientsBySegment,
       redemptionRate,
       lifetimeRevenue: Number(lifetimeRevenue._sum.totalSpent ?? 0),
+      benefitsOutstandingCount: benefitsOutstanding._count,
+      benefitsOutstandingValue: Number(benefitsOutstanding._sum.standaloneValueAtGrant ?? 0),
+      benefitsOutstanding: {
+        count: benefitsOutstanding._count,
+        value: Number(benefitsOutstanding._sum.standaloneValueAtGrant ?? 0),
+        cost: Number(benefitsOutstanding._sum.costAtGrant ?? 0),
+      },
     };
   }
 
@@ -332,18 +357,18 @@ export class ReportsService {
       },
     });
 
-    const [redemptionCost, rewards] = await Promise.all([
+    const [redemptionCost, rewards, tiers, availableBenefits] = await Promise.all([
       sumRedemptionCost(this.prisma, { clientId }),
-      this.prisma.reward.findMany({
-        where: { isActive: true, stampsCost: { not: null } },
-        orderBy: { stampsCost: 'asc' },
-        select: { name: true, stampsCost: true },
-      }),
+      this.prisma.reward.findMany({ where: { isActive: true } }),
+      this.prisma.tier.findMany({ where: { isActive: true } }),
+      this.prisma.clientBenefit.count({ where: { clientId, status: 'AVAILABLE', expiresAt: { gt: now } } }),
     ]);
 
     const segment = computeSegment(client.lastVisitAt, now);
     const totalSpent = Number(client.totalSpent);
-    const nextReward = rewards.find((r) => (r.stampsCost ?? 0) > client.stamps) ?? null;
+    const unlock = nextUnlock(rewards, tiers, client.stamps);
+    const nextReward = unlock ? { name: unlock.reward.name, stampsCost: unlock.atVisit } : null;
+    const { current: currentTier, next: nextTier } = resolveTier(tiers, client.stamps);
 
     return {
       segment,
@@ -354,8 +379,11 @@ export class ReportsService {
       daysSinceLastVisit: client.lastVisitAt ? daysSince(client.lastVisitAt, now) : null,
       visits: client._count.visits,
       redemptions: client._count.redemptions,
-      nextReward: nextReward ? { name: nextReward.name, stampsCost: nextReward.stampsCost } : null,
-      stampsToNextReward: nextReward ? (nextReward.stampsCost ?? 0) - client.stamps : null,
+      nextReward,
+      stampsToNextReward: nextReward ? nextReward.stampsCost - client.stamps : null,
+      currentTier: currentTier ? { name: currentTier.name } : null,
+      nextTier: nextTier ? { name: nextTier.name, visitsToGo: nextTier.minVisits - client.stamps } : null,
+      availableBenefits,
       recommendation: SEGMENT_RECOMMENDATIONS[segment],
     };
   }
@@ -370,7 +398,16 @@ export class ReportsService {
   async getRewardsRoi() {
     const [rewards, redemptionsByReward, revenueAgg, redeemersAgg, nonRedeemersAgg] = await Promise.all([
       this.prisma.reward.findMany({
-        select: { id: true, name: true, isActive: true, stampsCost: true, pointsCost: true, monetaryValue: true },
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          stampsCost: true,
+          pointsCost: true,
+          everyNVisits: true,
+          monetaryValue: true,
+          tier: { select: { name: true } },
+        },
       }),
       // _sum.costAtRedemption (no monetaryValue actual × conteo): si el precio del premio
       // cambió después de algunos canjes, esto sigue reflejando lo que REALMENTE costó.
@@ -397,6 +434,8 @@ export class ReportsService {
           isActive: reward.isActive,
           stampsCost: reward.stampsCost,
           pointsCost: reward.pointsCost,
+          everyNVisits: reward.everyNVisits,
+          tierName: reward.tier?.name ?? null,
           // Precio configurado HOY (referencia) — puede no coincidir con lo que costaron
           // canjes pasados si el precio cambió; para eso está totalCost, ya exacto.
           currentUnitCost: reward.monetaryValue ? Number(reward.monetaryValue) : 0,
@@ -638,5 +677,174 @@ export class ReportsService {
       .map((c) => [c.id, c.name, c.whatsapp, c.stamps, c.points, c.lastVisitAt?.toISOString() ?? ''].join(','))
       .join('\n');
     return header + rows;
+  }
+
+  /**
+   * NIIF 15 — Ingreso diferido del programa de lealtad (para el contador de Metrocinemas).
+   *
+   * Bajo NIIF 15 un beneficio futuro "en especie" es una obligación de desempeño separada:
+   * parte del precio de la compra se difiere hasta que el beneficio se canjea o vence.
+   * Este reporte da los insumos; el contador decide la política y el asiento:
+   *
+   * - Pasivo vigente: beneficios otorgados y sin canjear, a su valor de venta independiente
+   *   (precio normal al público, congelado al otorgarse).
+   * - Tasa de canje histórica: canjeados ÷ (canjeados + vencidos). Con ella se estima el
+   *   "breakage" (lo que nunca se canjeará) y el pasivo esperado = vigente × tasa de canje.
+   * - Derechos en formación: progreso parcial hacia el próximo beneficio recurrente
+   *   (p. ej. 3 de 5 visitas) — informativo, el contador decide si lo reconoce.
+   * - Movimiento del periodo: valor otorgado, reconocido por canje y liberado por vencimiento.
+   */
+  async getDeferredRevenue(params: { from?: string; to?: string } = {}) {
+    const now = new Date();
+    const from = params.from ? new Date(params.from) : new Date(now.getFullYear(), now.getMonth(), 1);
+    const to = params.to ? new Date(params.to) : now;
+
+    // Vencimiento perezoso: lo que ya pasó de fecha no cuenta como pasivo vigente.
+    await this.prisma.clientBenefit.updateMany({
+      where: { status: 'AVAILABLE', expiresAt: { lt: now } },
+      data: { status: 'EXPIRED' },
+    });
+
+    const [rewards, outstandingByReward, resolvedByStatus, grantedInPeriod, redeemedInPeriod, expiredInPeriod, clients, tiers] =
+      await Promise.all([
+        this.prisma.reward.findMany({
+          select: { id: true, name: true, isActive: true, everyNVisits: true, tierId: true, standaloneValue: true, monetaryValue: true },
+        }),
+        this.prisma.clientBenefit.groupBy({
+          by: ['rewardId'],
+          where: { status: 'AVAILABLE' },
+          _count: true,
+          _sum: { standaloneValueAtGrant: true, costAtGrant: true },
+        }),
+        this.prisma.clientBenefit.groupBy({
+          by: ['rewardId', 'status'],
+          where: { status: { in: ['REDEEMED', 'EXPIRED'] } },
+          _count: true,
+        }),
+        this.prisma.clientBenefit.aggregate({
+          where: { grantedAt: { gte: from, lte: to } },
+          _count: true,
+          _sum: { standaloneValueAtGrant: true },
+        }),
+        this.prisma.clientBenefit.aggregate({
+          where: { status: 'REDEEMED', redeemedAt: { gte: from, lte: to } },
+          _count: true,
+          _sum: { standaloneValueAtGrant: true },
+        }),
+        this.prisma.clientBenefit.aggregate({
+          where: { status: 'EXPIRED', expiresAt: { gte: from, lte: to } },
+          _count: true,
+          _sum: { standaloneValueAtGrant: true },
+        }),
+        this.prisma.client.findMany({ where: { isDeleted: false }, select: { stamps: true } }),
+        this.prisma.tier.findMany({ where: { isActive: true } }),
+      ]);
+
+    const resolvedCount = (rewardId: string | null, status: 'REDEEMED' | 'EXPIRED') =>
+      resolvedByStatus
+        .filter((r) => (rewardId == null || r.rewardId === rewardId) && r.status === status)
+        .reduce((sum, r) => sum + r._count, 0);
+
+    const rateFor = (redeemed: number, expired: number) =>
+      redeemed + expired > 0 ? redeemed / (redeemed + expired) : null;
+
+    const globalRedeemed = resolvedCount(null, 'REDEEMED');
+    const globalExpired = resolvedCount(null, 'EXPIRED');
+    const globalRate = rateFor(globalRedeemed, globalExpired);
+    const tierById = new Map(tiers.map((t) => [t.id, t]));
+
+    const rows = rewards
+      .map((reward) => {
+        const agg = outstandingByReward.find((o) => o.rewardId === reward.id);
+        const redeemed = resolvedCount(reward.id, 'REDEEMED');
+        const expired = resolvedCount(reward.id, 'EXPIRED');
+        const ownRate = rateFor(redeemed, expired);
+        // Sin historial propio se usa la tasa global; sin ninguna historia, 100% (criterio conservador).
+        const rateUsed = ownRate ?? globalRate ?? 1;
+        const outstandingValue = Number(agg?._sum.standaloneValueAtGrant ?? 0);
+        const unitValue = Number(reward.standaloneValue ?? reward.monetaryValue ?? 0);
+
+        // Derechos en formación: progreso parcial hacia el próximo beneficio recurrente.
+        let inProgressValue = 0;
+        if (reward.isActive && reward.everyNVisits && unitValue > 0) {
+          const minVisits = reward.tierId ? (tierById.get(reward.tierId)?.minVisits ?? Infinity) : 0;
+          for (const client of clients) {
+            if (client.stamps < minVisits) continue;
+            inProgressValue += ((client.stamps % reward.everyNVisits) / reward.everyNVisits) * unitValue;
+          }
+        }
+
+        return {
+          rewardId: reward.id,
+          name: reward.name,
+          isActive: reward.isActive,
+          unitStandaloneValue: unitValue,
+          missingStandaloneValue: reward.standaloneValue == null,
+          outstandingCount: agg?._count ?? 0,
+          outstandingValue,
+          outstandingCost: Number(agg?._sum.costAtGrant ?? 0),
+          historicalRedeemed: redeemed,
+          historicalExpired: expired,
+          redemptionRate: ownRate == null ? null : Number((ownRate * 100).toFixed(1)),
+          redemptionRateUsed: Number((rateUsed * 100).toFixed(1)),
+          expectedLiability: Number((outstandingValue * rateUsed).toFixed(2)),
+          inProgressValue: Number((inProgressValue * rateUsed).toFixed(2)),
+        };
+      })
+      .filter((r) => r.outstandingCount > 0 || r.historicalRedeemed + r.historicalExpired > 0 || r.isActive)
+      .sort((a, b) => b.outstandingValue - a.outstandingValue);
+
+    const sum = (key: 'outstandingCount' | 'outstandingValue' | 'outstandingCost' | 'expectedLiability' | 'inProgressValue') =>
+      Number(rows.reduce((acc, r) => acc + r[key], 0).toFixed(2));
+
+    return {
+      asOf: now,
+      period: { from, to },
+      totals: {
+        outstandingCount: sum('outstandingCount'),
+        outstandingValue: sum('outstandingValue'),
+        outstandingCost: sum('outstandingCost'),
+        expectedLiability: sum('expectedLiability'),
+        inProgressValue: sum('inProgressValue'),
+        historicalRedemptionRate: globalRate == null ? null : Number((globalRate * 100).toFixed(1)),
+      },
+      movement: {
+        grantedCount: grantedInPeriod._count,
+        grantedValue: Number(grantedInPeriod._sum.standaloneValueAtGrant ?? 0),
+        redeemedCount: redeemedInPeriod._count,
+        redeemedValue: Number(redeemedInPeriod._sum.standaloneValueAtGrant ?? 0),
+        expiredCount: expiredInPeriod._count,
+        expiredValue: Number(expiredInPeriod._sum.standaloneValueAtGrant ?? 0),
+      },
+      rewards: rows,
+      warnings: rows
+        .filter((r) => r.missingStandaloneValue && (r.isActive || r.outstandingCount > 0))
+        .map((r) => `"${r.name}" no tiene valor de venta configurado — se usa su costo como aproximación.`),
+    };
+  }
+
+  async exportDeferredRevenueCsv(params: { from?: string; to?: string } = {}) {
+    const report = await this.getDeferredRevenue(params);
+    const header =
+      'beneficio,valor_venta_unitario,vigentes,valor_vigente,costo_vigente,canjeados_hist,vencidos_hist,tasa_canje_usada_pct,pasivo_esperado,derechos_en_formacion';
+    const rows = report.rewards.map((r) =>
+      [
+        `"${r.name.replace(/"/g, '""')}"`,
+        r.unitStandaloneValue.toFixed(2),
+        r.outstandingCount,
+        r.outstandingValue.toFixed(2),
+        r.outstandingCost.toFixed(2),
+        r.historicalRedeemed,
+        r.historicalExpired,
+        r.redemptionRateUsed,
+        r.expectedLiability.toFixed(2),
+        r.inProgressValue.toFixed(2),
+      ].join(','),
+    );
+    const t = report.totals;
+    rows.push(
+      ['"TOTAL"', '', t.outstandingCount, t.outstandingValue.toFixed(2), t.outstandingCost.toFixed(2), '', '', '', t.expectedLiability.toFixed(2), t.inProgressValue.toFixed(2)].join(','),
+    );
+    return [header, ...rows].join('\n');
   }
 }

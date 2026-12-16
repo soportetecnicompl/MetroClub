@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Prisma, SalesChannel } from '@prisma/client';
+import { Prisma, PurchaseCodeSource, SalesChannel } from '@prisma/client';
+import { VisitsService } from '../visits/visits.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TicketQrService } from './ticket-qr.service';
 import { ConfirmSaleDto } from './dto/confirm-sale.dto';
@@ -24,6 +25,7 @@ export class BoxOfficeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ticketQr: TicketQrService,
+    private readonly visitsService: VisitsService,
   ) {}
 
   /** ¿Esta función todavía puede cancelarse por no alcanzar el mínimo? Si sí, hay que
@@ -155,7 +157,7 @@ export class BoxOfficeService {
     const discountApplied = client ? Number((basePrice * (METROCLUB_DISCOUNT_PERCENT / 100)).toFixed(2)) : 0;
     const finalPrice = basePrice - discountApplied;
 
-    return this.prisma.$transaction(async (tx) => {
+    const tickets = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
       const claimed = await tx.seatHold.updateMany({
         where: { showtimeId: dto.showtimeId, seatId: { in: dto.seatIds }, status: 'HELD', expiresAt: { gt: now } },
@@ -168,7 +170,7 @@ export class BoxOfficeService {
         );
       }
 
-      const tickets = await Promise.all(
+      const created = await Promise.all(
         dto.seatIds.map((seatId) => {
           const ticketId = randomUUID();
           return tx.ticket.create({
@@ -188,8 +190,43 @@ export class BoxOfficeService {
         }),
       );
 
-      return tickets;
-    });
+      // Cada boleto trae su QR único "Suma tu visita" — una compra real = una visita.
+      const withCodes = [];
+      for (const ticket of created) {
+        const code = await this.visitsService.issueCode(
+          {
+            source: PurchaseCodeSource.TICKET,
+            complexId: showtime.complexId,
+            ticketId: ticket.id,
+            amount: Number(ticket.price),
+          },
+          tx,
+        );
+        withCodes.push({
+          ...ticket,
+          visitCode: { code: code.code, url: this.visitsService.claimUrl(code.code), expiresAt: code.expiresAt, autoClaimed: false },
+        });
+      }
+      return withCodes;
+    }, { timeout: 15_000 });
+
+    // Si el cajero identificó al cliente MetroClub, la visita se suma sola con el primer boleto
+    // (los demás boletos quedan para sus acompañantes). El tope diario sigue aplicando.
+    let loyaltyMessage: string | null = null;
+    if (client && tickets[0]) {
+      try {
+        const result = await this.visitsService.claimCode(tickets[0].visitCode.code, client.id, 'TAQUILLA');
+        tickets[0].visitCode.autoClaimed = true;
+        loyaltyMessage = `+1 visita para ${client.name} (lleva ${result.client.stamps})`;
+        if (result.benefits.length) {
+          loyaltyMessage += ` — desbloqueó: ${result.benefits.map((b) => b.reward.name).join(', ')}`;
+        }
+      } catch (error) {
+        loyaltyMessage = `No se sumó la visita: ${(error as Error).message}`;
+      }
+    }
+
+    return tickets.map((ticket) => ({ ...ticket, loyaltyMessage }));
   }
 
   /** Escaneo en sala: valida la firma del QR y marca el boleto como usado de forma atómica. */

@@ -57,7 +57,7 @@ describe('GoogleWalletService', () => {
     await expect(service.notifyRedemption(client, 'Entrada 2D gratis')).resolves.toBeUndefined();
   });
 
-  describe('buildStampProgress (sellos pendientes)', () => {
+  describe('buildStampProgress (visitas hacia el próximo beneficio)', () => {
     type ProgressFn = (
       s: number,
     ) => Promise<{ shortLabel: string; detailText: string; total: number | null; rewardName: string | null }>;
@@ -71,17 +71,17 @@ describe('GoogleWalletService', () => {
 
       const progress = await (service as unknown as { buildStampProgress: ProgressFn }).buildStampProgress(3);
 
-      expect(progress.shortLabel).toBe('Sellos (3/5 → Entrada 2D gratis)');
+      expect(progress.shortLabel).toBe('Visitas (3/5 → Entrada 2D gratis)');
       expect(progress.detailText).toBe('●●●○○  3/5 → Entrada 2D gratis');
     });
 
-    it('felicita al cliente cuando ya no hay un próximo premio (todos desbloqueados)', async () => {
+    it('anima a seguir sumando cuando no hay un próximo beneficio configurado', async () => {
       loyaltyService.getStampProgress.mockResolvedValue({ rewards: [], nextReward: null });
       const service = new GoogleWalletService(buildConfig({}) as never, loyaltyService as never);
 
       const progress = await (service as unknown as { buildStampProgress: ProgressFn }).buildStampProgress(12);
 
-      expect(progress.detailText).toContain('premios listos para canjear');
+      expect(progress.detailText).toContain('Sigue sumando visitas');
     });
   });
 

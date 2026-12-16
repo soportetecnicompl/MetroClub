@@ -7,9 +7,10 @@ import { ShowtimeLifecycleService } from './showtime-lifecycle.service';
 import { TicketingCronController } from './ticketing-cron.controller';
 import { TicketQrService } from './ticket-qr.service';
 import { WhatsappModule } from '../whatsapp/whatsapp.module';
+import { VisitsModule } from '../visits/visits.module';
 
 @Module({
-  imports: [WhatsappModule],
+  imports: [WhatsappModule, VisitsModule],
   controllers: [CatalogController, BoxOfficeController, TicketingCronController],
   providers: [CatalogService, BoxOfficeService, ShowtimeLifecycleService, TicketQrService],
   exports: [BoxOfficeService, ShowtimeLifecycleService, TicketQrService],

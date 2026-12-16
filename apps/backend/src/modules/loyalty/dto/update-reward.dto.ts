@@ -1,28 +1,11 @@
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MinLength } from 'class-validator';
+import { RewardFieldsDto } from './reward-fields';
 
-export class UpdateRewardDto {
+export class UpdateRewardDto extends RewardFieldsDto {
   @IsOptional()
   @IsString()
+  @MinLength(2)
   name?: string;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  stampsCost?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  pointsCost?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  monetaryValue?: number;
 
   @IsOptional()
   @IsBoolean()

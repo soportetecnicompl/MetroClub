@@ -8,6 +8,8 @@ import { WalletService } from '../wallet/wallet.service';
 import { HeroImageService } from '../wallet/google/hero-image.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WalletPlatform } from '@prisma/client';
+import { VisitsService } from '../visits/visits.service';
+import { ClaimCodePublicDto } from '../visits/dto/claim-code.dto';
 
 /**
  * Endpoints públicos (sin JWT) para la experiencia del cliente: la tarjeta digital
@@ -30,19 +32,30 @@ export class PublicController {
   @Get(':id/card')
   async getCard(@Param('id') id: string) {
     const client = await this.clientsService.findById(id);
-    const progress = await this.loyaltyService.getStampProgress(client.stamps);
-    const googlePass = await this.prisma.walletPass.findFirst({
-      where: { clientId: id, platform: WalletPlatform.GOOGLE },
-    });
+    const [progress, googlePass, benefits] = await Promise.all([
+      this.loyaltyService.getStampProgress(client.stamps),
+      this.prisma.walletPass.findFirst({ where: { clientId: id, platform: WalletPlatform.GOOGLE } }),
+      this.loyaltyService.listClientBenefits(id, true),
+    ]);
 
     return {
       name: client.name,
       whatsappLast4: client.whatsapp.slice(-4),
+      visits: client.stamps,
       stamps: client.stamps,
-      points: client.points,
       lastVisitAt: client.lastVisitAt,
+      currentTier: progress.currentTier,
+      nextTier: progress.nextTier,
       rewards: progress.rewards,
       nextReward: progress.nextReward,
+      benefits: benefits.map((b) => ({
+        id: b.id,
+        name: b.reward.name,
+        description: b.reward.description,
+        expiresAt: b.expiresAt,
+        lowDemandOnly: b.reward.lowDemandOnly,
+        allowedWeekdays: b.reward.allowedWeekdays,
+      })),
       googleWalletSaveUrl: googlePass?.passUrl ?? null,
     };
   }
@@ -95,5 +108,34 @@ export class PublicController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   enroll(@Body() dto: EnrollClientDto) {
     return this.clientsService.enroll(dto);
+  }
+}
+
+/**
+ * "Suma tu visita": el cliente escanea con su teléfono el QR único de su boleto o factura.
+ * El código se quema al usarse y la base de datos impide más de una visita por día.
+ */
+@Controller('public/visit-codes')
+export class PublicVisitCodesController {
+  constructor(private readonly visitsService: VisitsService) {}
+
+  @Post('claim')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async claim(@Body() dto: ClaimCodePublicDto) {
+    const client = await this.visitsService.findClientForClaim({ clientId: dto.clientId, whatsapp: dto.whatsapp });
+    if (!client) {
+      throw new NotFoundException('No encontramos tu MetroClub — inscríbete primero (es gratis y toma menos de un minuto)');
+    }
+    const result = await this.visitsService.claimCode(dto.code, client.id, 'CLIENTE_QR');
+    return {
+      clientId: client.id,
+      name: client.name,
+      visits: result.client.stamps,
+      currentTier: result.progress.currentTier,
+      nextTier: result.progress.nextTier,
+      nextReward: result.progress.nextReward,
+      unlocked: result.benefits.map((b) => ({ name: b.reward.name, expiresAt: b.expiresAt })),
+    };
   }
 }

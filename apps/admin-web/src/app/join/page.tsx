@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
+import { rememberMember } from '@/lib/member';
 
 interface EnrolledClient {
   id: string;
@@ -15,6 +16,8 @@ interface CardData {
 export default function JoinPage() {
   const [name, setName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [dniLast4, setDniLast4] = useState('');
+  const [claimMessage, setClaimMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [client, setClient] = useState<EnrolledClient | null>(null);
@@ -27,9 +30,20 @@ export default function JoinPage() {
     try {
       const enrolled = await apiFetch<EnrolledClient>('/public/clients/enroll', {
         method: 'POST',
-        body: JSON.stringify({ name, whatsapp }),
+        body: JSON.stringify({ name, whatsapp, dniLast4: dniLast4 || undefined }),
       });
+      rememberMember(enrolled.id);
       setClient(enrolled);
+      // Llegó desde "Suma tu visita" sin estar inscrito: se suma esa compra de una vez.
+      const pendingCode = new URLSearchParams(window.location.search).get('c');
+      if (pendingCode) {
+        await apiFetch('/public/visit-codes/claim', {
+          method: 'POST',
+          body: JSON.stringify({ code: pendingCode, clientId: enrolled.id }),
+        })
+          .then(() => setClaimMessage('¡Y ya sumaste tu primera visita! 🎬'))
+          .catch((err) => setClaimMessage(err instanceof ApiError ? `No se sumó la visita: ${err.message}` : null));
+      }
       const card = await apiFetch<CardData>(`/public/clients/${enrolled.id}/card`);
       setWalletUrl(card.googleWalletSaveUrl);
     } catch (err) {
@@ -53,8 +67,9 @@ export default function JoinPage() {
             <span className="kicker">¡Listo!</span>
             <h1>Bienvenido a MetroClub, {client.name.split(' ')[0]}</h1>
             <span style={{ fontSize: 14, color: 'var(--black-60)' }}>
-              Agrega tu tarjeta a Wallet para empezar a acumular sellos en cada visita.
+              Agrega tu tarjeta a Wallet. En cada compra escanea el QR de tu boleto o factura para sumar visitas.
             </span>
+            {claimMessage && <strong style={{ fontSize: 14 }}>{claimMessage}</strong>}
           </div>
 
           {walletUrl ? (
@@ -85,7 +100,7 @@ export default function JoinPage() {
           <span className="kicker">Únete gratis</span>
           <h1>MetroClub</h1>
           <span style={{ fontSize: 14, color: 'var(--black-60)' }}>
-            Regístrate con tu nombre y WhatsApp para empezar a acumular sellos y puntos en cada visita.
+            Regístrate gratis. Cada visita te sube de nivel y desbloquea beneficios como upgrades de combo, 2x1 y preventas.
           </span>
         </div>
 
@@ -102,6 +117,13 @@ export default function JoinPage() {
             required
             value={whatsapp}
             onChange={(e) => setWhatsapp(e.target.value)}
+          />
+          <input
+            placeholder="Últimos 4 dígitos de tu identidad (opcional)"
+            inputMode="numeric"
+            maxLength={4}
+            value={dniLast4}
+            onChange={(e) => setDniLast4(e.target.value.replace(/\D/g, ''))}
           />
           {error && <p className="error-text">{error}</p>}
           <button type="submit" className="btn-primary" disabled={loading}>

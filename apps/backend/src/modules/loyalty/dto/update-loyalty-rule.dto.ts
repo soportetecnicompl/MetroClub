@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 
 export class UpdateLoyaltyRuleDto {
   @IsOptional()
@@ -7,18 +7,21 @@ export class UpdateLoyaltyRuleDto {
 
   @IsOptional()
   @IsInt()
-  @Min(0)
-  stampsPerVisit?: number;
+  @Min(1)
+  @Max(365)
+  benefitValidityDays?: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(0)
-  pointsPerCurrency?: number;
+  @Max(100)
+  lowDemandMaxOccupancyPct?: number;
 
   @IsOptional()
-  @IsNumber()
-  @Min(0.01)
-  currencyUnit?: number;
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  purchaseCodeValidityDays?: number;
 
   @IsOptional()
   @IsBoolean()

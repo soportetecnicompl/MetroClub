@@ -47,7 +47,7 @@ export class WalletService {
       }),
     ]);
 
-    const objectId = await this.googleWalletService.upsertLoyaltyObject(client);
+    const objectId = await this.googleWalletService.upsertLoyaltyObject(client, await this.passExtras(client));
     if (objectId) {
       const saveLink = this.googleWalletService.buildSaveLink(objectId);
       if (saveLink) {
@@ -66,7 +66,7 @@ export class WalletService {
       include: { appleDeviceRegistrations: true },
     });
 
-    await this.googleWalletService.upsertLoyaltyObject(client);
+    await this.googleWalletService.upsertLoyaltyObject(client, await this.passExtras(client));
     await this.googleWalletService.notifyStampAdded(client);
 
     const applePass = passes.find((p) => p.platform === WalletPlatform.APPLE);
@@ -89,7 +89,7 @@ export class WalletService {
   async pushRedemptionUpdate(clientId: string, rewardName: string, monetaryValue: number | null = null) {
     const client = await this.prisma.client.findUniqueOrThrow({ where: { id: clientId } });
 
-    await this.googleWalletService.upsertLoyaltyObject(client);
+    await this.googleWalletService.upsertLoyaltyObject(client, await this.passExtras(client));
     await this.googleWalletService.notifyRedemption(client, rewardName, monetaryValue);
 
     await this.prisma.walletPass.updateMany({ where: { clientId }, data: { lastPushedAt: new Date() } });
@@ -103,6 +103,29 @@ export class WalletService {
     });
     if (!applePass) return null;
 
-    return this.applePassService.generate({ client: applePass.client, walletPass: applePass });
+    return this.applePassService.generate({
+      client: applePass.client,
+      walletPass: applePass,
+      ...(await this.passExtras(applePass.client)),
+    });
+  }
+
+  /** Avisa al teléfono que desbloqueó beneficios (y cuándo vencen). */
+  async notifyBenefitsUnlocked(clientId: string, benefits: Array<{ name: string; expiresAt: Date }>) {
+    await this.googleWalletService.notifyBenefitsUnlocked(clientId, benefits);
+  }
+
+  /** Nivel actual y beneficios vigentes, que se muestran en el pase. */
+  private async passExtras(client: { id: string; stamps: number }) {
+    const [tier, availableBenefits] = await Promise.all([
+      this.prisma.tier.findFirst({
+        where: { isActive: true, minVisits: { lte: client.stamps } },
+        orderBy: { minVisits: 'desc' },
+      }),
+      this.prisma.clientBenefit.count({
+        where: { clientId: client.id, status: 'AVAILABLE', expiresAt: { gt: new Date() } },
+      }),
+    ]);
+    return { tierName: tier?.name ?? null, availableBenefits };
   }
 }

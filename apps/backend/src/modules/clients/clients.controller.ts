@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
+import type { JwtPayload } from '../auth/jwt.strategy';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { ClientsService } from './clients.service';
 import { EnrollClientDto } from './dto/enroll-client.dto';
@@ -15,6 +17,12 @@ export class ClientsController {
     return this.clientsService.findByWhatsapp(whatsapp);
   }
 
+  /** Lo que escanea/lee el personal: QR del Wallet, código de tarjeta física o UID de chip NFC. */
+  @Get('resolve')
+  resolve(@Query('code') code: string) {
+    return this.clientsService.resolve(code ?? '');
+  }
+
   @Post('enroll')
   enroll(@Body() dto: EnrollClientDto) {
     return this.clientsService.enroll(dto);
@@ -27,8 +35,8 @@ export class ClientsController {
   }
 
   @Post(':id/visits')
-  registerVisit(@Param('id') id: string, @Body() dto: RegisterVisitDto) {
-    return this.clientsService.registerVisit(id, dto);
+  registerVisit(@Param('id') id: string, @Body() dto: RegisterVisitDto, @Req() req: Request) {
+    return this.clientsService.registerVisit(id, dto, (req.user as JwtPayload | undefined)?.sub);
   }
 
   @Patch(':id')
@@ -42,7 +50,7 @@ export class ClientsController {
   }
 
   @Delete(':id')
-  forget(@Param('id') id: string) {
-    return this.clientsService.forget(id);
+  forget(@Param('id') id: string, @Req() req: Request) {
+    return this.clientsService.forget(id, (req.user as JwtPayload | undefined)?.sub);
   }
 }

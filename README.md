@@ -4,12 +4,14 @@ Reemplazo digital del programa "Club Cineando": tarjeta de lealtad en Apple Wall
 enrolamiento por NFC, reglas de sellos/puntos configurables y automatizaciones por WhatsApp.
 
 El PRD completo del proyecto está en [`docs/PRD-metroclub.md`](./docs/PRD-metroclub.md).
+El modelo de lealtad vigente (visitas → nivel → beneficios que vencen, QR único por compra, tarjeta física y
+reporte NIIF 15) está en [`docs/programa-lealtad-visitas.md`](./docs/programa-lealtad-visitas.md).
 
 ## Estructura del monorepo
 
 ```
 apps/
-  backend/     API NestJS (auth, clientes, complejos, lealtad, wallet, whatsapp, campañas, reportes)
+  backend/     API NestJS (auth, clientes, visitas, tarjetas, complejos, lealtad, boletería, wallet, whatsapp, campañas, reportes)
   admin-web/   Panel de administración (Next.js)
 docs/
   PRD-metroclub.md

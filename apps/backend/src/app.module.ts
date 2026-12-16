@@ -13,6 +13,8 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { PublicModule } from './modules/public/public.module';
 import { TicketingModule } from './modules/ticketing/ticketing.module';
+import { VisitsModule } from './modules/visits/visits.module';
+import { CardsModule } from './modules/cards/cards.module';
 
 @Module({
   imports: [
@@ -30,6 +32,8 @@ import { TicketingModule } from './modules/ticketing/ticketing.module';
     AuditModule,
     PublicModule,
     TicketingModule,
+    VisitsModule,
+    CardsModule,
   ],
 })
 export class AppModule {}

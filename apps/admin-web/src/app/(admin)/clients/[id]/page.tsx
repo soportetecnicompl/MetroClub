@@ -10,7 +10,7 @@ interface Client {
   name: string;
   whatsapp: string;
   stamps: number;
-  points: number;
+  dniLast4: string | null;
   birthDate: string | null;
   lastVisitAt: string | null;
   createdAt: string;
@@ -36,10 +36,30 @@ interface Redemption {
   complex: { id: string; name: string } | null;
 }
 
+interface Benefit {
+  id: string;
+  status: 'AVAILABLE' | 'REDEEMED' | 'EXPIRED' | 'CANCELLED';
+  grantedAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  reward: { name: string };
+}
+
+interface PhysicalCard {
+  id: string;
+  code: string;
+  nfcUid: string | null;
+  status: string;
+}
+
 interface History {
   visits: Visit[];
   redemptions: Redemption[];
+  benefits: Benefit[];
+  cards: PhysicalCard[];
 }
+
+const BENEFIT_STATUS = { AVAILABLE: 'Disponible', REDEEMED: 'Canjeado', EXPIRED: 'Vencido', CANCELLED: 'Cancelado' };
 
 type Segment = 'active' | 'at_risk' | 'dormant' | 'lost' | 'never';
 
@@ -52,6 +72,9 @@ interface Insights {
   daysSinceLastVisit: number | null;
   nextReward: { name: string; stampsCost: number | null } | null;
   stampsToNextReward: number | null;
+  currentTier: { name: string } | null;
+  nextTier: { name: string; visitsToGo: number } | null;
+  availableBenefits: number;
   recommendation: string;
 }
 
@@ -134,12 +157,21 @@ export default function ClientDetailPage() {
             <span style={{ fontSize: 18, fontWeight: 600 }}>{client.whatsapp}</span>
           </div>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="kicker" style={{ color: 'var(--black-60)' }}>Sellos</span>
+            <span className="kicker" style={{ color: 'var(--black-60)' }}>Visitas</span>
             <span style={{ fontSize: 18, fontWeight: 600 }}>{client.stamps}</span>
           </div>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span className="kicker" style={{ color: 'var(--black-60)' }}>Puntos</span>
-            <span style={{ fontSize: 18, fontWeight: 600 }}>{client.points}</span>
+            <span className="kicker" style={{ color: 'var(--black-60)' }}>Nivel</span>
+            <span style={{ fontSize: 18, fontWeight: 600 }}>{insights?.currentTier?.name ?? '—'}</span>
+            {insights?.nextTier && (
+              <span style={{ fontSize: 12, color: 'var(--black-60)' }}>
+                faltan {insights.nextTier.visitsToGo} para {insights.nextTier.name}
+              </span>
+            )}
+          </div>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="kicker" style={{ color: 'var(--black-60)' }}>Beneficios vigentes</span>
+            <span style={{ fontSize: 18, fontWeight: 600 }}>{insights?.availableBenefits ?? 0}</span>
           </div>
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span className="kicker" style={{ color: 'var(--black-60)' }}>Cliente desde</span>
@@ -201,11 +233,11 @@ export default function ClientDetailPage() {
               <span style={{ fontSize: 20, fontWeight: 600 }}>L. {insights.avgSpendPerVisit.toFixed(2)}</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span className="kicker" style={{ color: 'var(--black-60)' }}>Potencial (próximo premio)</span>
+              <span className="kicker" style={{ color: 'var(--black-60)' }}>Potencial (próximo beneficio)</span>
               <span style={{ fontSize: 20, fontWeight: 600 }}>
                 {insights.nextReward
-                  ? `${insights.stampsToNextReward} sello${insights.stampsToNextReward === 1 ? '' : 's'} para "${insights.nextReward.name}"`
-                  : '¡Ya desbloqueó todo!'}
+                  ? `${insights.stampsToNextReward} visita${insights.stampsToNextReward === 1 ? '' : 's'} para "${insights.nextReward.name}"`
+                  : 'Sin beneficios configurados'}
               </span>
             </div>
           </div>
@@ -251,9 +283,8 @@ export default function ClientDetailPage() {
               <th>Fecha</th>
               <th>Complejo</th>
               <th>Canal</th>
-              <th>Sellos ganados</th>
-              <th>Puntos ganados</th>
-              <th>Monto gastado</th>
+              <th>Visita</th>
+              <th>Monto de la compra</th>
             </tr>
           </thead>
           <tbody>
@@ -263,19 +294,59 @@ export default function ClientDetailPage() {
                 <td>{visit.complex?.name ?? '—'}</td>
                 <td>{visit.channel}</td>
                 <td>+{visit.stampsEarned}</td>
-                <td>+{visit.pointsEarned}</td>
                 <td>{visit.amountSpent ? `L. ${Number(visit.amountSpent).toFixed(2)}` : '—'}</td>
               </tr>
             ))}
             {history && history.visits.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ color: 'var(--black-60)' }}>
+                <td colSpan={5} style={{ color: 'var(--black-60)' }}>
                   Este cliente todavía no tiene visitas registradas.
                 </td>
               </tr>
             )}
           </tbody>
         </table>
+      </section>
+
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <h2>Beneficios otorgados</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Beneficio</th>
+              <th>Otorgado</th>
+              <th>Vence</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(history?.benefits ?? []).map((b) => (
+              <tr key={b.id}>
+                <td>{b.reward.name}</td>
+                <td>{new Date(b.grantedAt).toLocaleDateString('es-HN')}</td>
+                <td>{new Date(b.expiresAt).toLocaleDateString('es-HN')}</td>
+                <td>
+                  <span className="badge">{BENEFIT_STATUS[b.status]}</span>
+                </td>
+              </tr>
+            ))}
+            {history && history.benefits.length === 0 && (
+              <tr>
+                <td colSpan={4} style={{ color: 'var(--black-60)' }}>
+                  Todavía no ha desbloqueado beneficios.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {history && history.cards.length > 0 && (
+          <span style={{ fontSize: 13, color: 'var(--black-60)' }}>
+            Tarjetas físicas: {history.cards.map((c) => `${c.code} (${c.status === 'BLOCKED' ? 'bloqueada' : 'activa'})`).join(', ')}
+          </span>
+        )}
+        <span style={{ fontSize: 13, color: 'var(--black-60)' }}>
+          Verificación al canjear: últimos 4 del teléfono{client?.dniLast4 ? ' o de su identidad' : ' (sin identidad registrada)'}.
+        </span>
       </section>
 
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
