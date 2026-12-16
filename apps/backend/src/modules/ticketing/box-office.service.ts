@@ -160,7 +160,14 @@ export class BoxOfficeService {
     const tickets = await this.prisma.$transaction(async (tx) => {
       const now = new Date();
       const claimed = await tx.seatHold.updateMany({
-        where: { showtimeId: dto.showtimeId, seatId: { in: dto.seatIds }, status: 'HELD', expiresAt: { gt: now } },
+        where: {
+          showtimeId: dto.showtimeId,
+          seatId: { in: dto.seatIds },
+          status: 'HELD',
+          expiresAt: { gt: now },
+          // Las butacas apartadas por una compra en línea solo las convierte ese pago.
+          OR: [{ heldBy: null }, { NOT: { heldBy: { startsWith: 'online:' } } }],
+        },
         data: { status: 'CONVERTED' },
       });
 

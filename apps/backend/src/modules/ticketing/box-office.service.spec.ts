@@ -89,6 +89,19 @@ describe('BoxOfficeService', () => {
       priceRule: { price: 100 },
     };
 
+    it('taquilla nunca convierte butacas apartadas por una compra en línea', async () => {
+      prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
+      prisma.seatHold.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.confirmSale({ showtimeId: 'showtime-1', seatIds: ['seat-1'], channel: 'BOX_OFFICE' } as never),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.seatHold.updateMany.mock.calls[0][0].where.OR).toEqual([
+        { heldBy: null },
+        { NOT: { heldBy: { startsWith: 'online:' } } },
+      ]);
+    });
+
     it('vende sin descuento cuando no hay cliente MetroClub', async () => {
       prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
       prisma.seatHold.updateMany.mockResolvedValue({ count: 1 });

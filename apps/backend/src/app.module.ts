@@ -15,6 +15,7 @@ import { PublicModule } from './modules/public/public.module';
 import { TicketingModule } from './modules/ticketing/ticketing.module';
 import { VisitsModule } from './modules/visits/visits.module';
 import { CardsModule } from './modules/cards/cards.module';
+import { OnlineSalesModule } from './modules/online-sales/online-sales.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { CardsModule } from './modules/cards/cards.module';
     TicketingModule,
     VisitsModule,
     CardsModule,
+    OnlineSalesModule,
   ],
 })
 export class AppModule {}

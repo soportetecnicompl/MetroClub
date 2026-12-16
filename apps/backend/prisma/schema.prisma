@@ -121,14 +121,15 @@ model Complex {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  users       User[]
-  visits      Visit[]
-  redemptions Redemption[]
-  screens     Screen[]
-  priceRules  PriceRule[]
-  showtimes   Showtime[]
-  tickets     Ticket[]
+  users         User[]
+  visits        Visit[]
+  redemptions   Redemption[]
+  screens       Screen[]
+  priceRules    PriceRule[]
+  showtimes     Showtime[]
+  tickets       Ticket[]
   purchaseCodes PurchaseCode[]
+  onlineOrders  OnlineOrder[]
 
   @@map("complexes")
 }
@@ -179,6 +180,7 @@ model Client {
   whatsappMessages WhatsAppMessage[]
   auditLogs        AuditLog[]
   tickets          Ticket[]
+  onlineOrders     OnlineOrder[]
   benefits         ClientBenefit[]
   purchaseCodes    PurchaseCode[]
   physicalCards    PhysicalCard[]
@@ -235,10 +237,10 @@ model Visit {
   visitDay     String?
   createdAt    DateTime @default(now())
 
-  client        Client          @relation(fields: [clientId], references: [id])
-  complex       Complex         @relation(fields: [complexId], references: [id])
-  purchaseCode  PurchaseCode?
-  benefits      ClientBenefit[]
+  client       Client          @relation(fields: [clientId], references: [id])
+  complex      Complex         @relation(fields: [complexId], references: [id])
+  purchaseCode PurchaseCode?
+  benefits     ClientBenefit[]
 
   @@unique([clientId, visitDay])
   @@map("visits")
@@ -246,50 +248,50 @@ model Visit {
 
 /// Regla de lealtad configurable (sellos por visita, puntos por gasto)
 model LoyaltyRule {
-  id                String   @id @default(cuid())
-  name              String
-  stampsPerVisit    Int      @default(1)
-  pointsPerCurrency Decimal  @default(0) @db.Decimal(10, 2)
-  currencyUnit      Decimal  @default(10) @db.Decimal(10, 2)
+  id                       String   @id @default(cuid())
+  name                     String
+  stampsPerVisit           Int      @default(1)
+  pointsPerCurrency        Decimal  @default(0) @db.Decimal(10, 2)
+  currencyUnit             Decimal  @default(10) @db.Decimal(10, 2)
   /// Días de vigencia por defecto de un beneficio desde que se otorga.
-  benefitValidityDays      Int @default(30)
+  benefitValidityDays      Int      @default(30)
   /// Una función es de "baja demanda" si su ocupación (boletos vendidos / butacas) es ≤ este %.
-  lowDemandMaxOccupancyPct Int @default(40)
+  lowDemandMaxOccupancyPct Int      @default(40)
   /// Días que tiene el cliente para escanear el QR de su boleto/factura después de la compra.
-  purchaseCodeValidityDays Int @default(7)
-  isActive          Boolean  @default(true)
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  purchaseCodeValidityDays Int      @default(7)
+  isActive                 Boolean  @default(true)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
 
   @@map("loyalty_rules")
 }
 
 /// Premio canjeable por sellos/puntos
 model Reward {
-  id            String   @id @default(cuid())
-  name          String
-  description   String?
-  stampsCost    Int?
-  pointsCost    Int?
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  stampsCost      Int?
+  pointsCost      Int?
   /// Valor en Lempiras del premio (p. ej. el precio de la entrada) — usado para decirle al
   /// cliente cuánto se ahorró al canjearlo (notificación de Wallet). Opcional.
   /// Costo real para Metrocinemas de entregar el premio (usado en ROI).
-  monetaryValue Decimal? @db.Decimal(10, 2)
+  monetaryValue   Decimal? @db.Decimal(10, 2)
   /// Valor de venta independiente (precio normal al público) — base del ingreso diferido NIIF 15.
   standaloneValue Decimal? @db.Decimal(10, 2)
   /// Se otorga una vez al alcanzar este nivel...
-  tierId        String?
+  tierId          String?
   /// ...o se otorga cada N visitas (si además tiene tierId, solo desde ese nivel en adelante).
-  everyNVisits  Int?
+  everyNVisits    Int?
   /// Días de vigencia; null = usa benefitValidityDays de la regla activa.
-  validityDays  Int?
+  validityDays    Int?
   /// Solo se puede canjear en funciones de baja demanda.
-  lowDemandOnly Boolean  @default(false)
+  lowDemandOnly   Boolean  @default(false)
   /// Días de la semana en que se puede canjear (0=domingo … 6=sábado). Vacío = cualquier día.
-  allowedWeekdays Int[]  @default([])
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  allowedWeekdays Int[]    @default([])
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   tier        Tier?           @relation(fields: [tierId], references: [id])
   redemptions Redemption[]
@@ -401,9 +403,9 @@ model Redemption {
   /// ROI) cambiaría retroactivamente para reflejar el precio nuevo — falso e inexacto.
   costAtRedemption Decimal?         @db.Decimal(10, 2)
 
-  client  Client   @relation(fields: [clientId], references: [id])
-  reward  Reward   @relation(fields: [rewardId], references: [id])
-  complex Complex? @relation(fields: [complexId], references: [id])
+  client  Client         @relation(fields: [clientId], references: [id])
+  reward  Reward         @relation(fields: [rewardId], references: [id])
+  complex Complex?       @relation(fields: [complexId], references: [id])
   benefit ClientBenefit?
 
   @@map("redemptions")
@@ -552,6 +554,7 @@ model Showtime {
   seatHolds                SeatHold[]
   tickets                  Ticket[]
   suggestedInReassignments TicketReassignmentOffer[]
+  onlineOrders             OnlineOrder[]
 
   @@index([movieId])
   @@index([screenId, startsAt])
@@ -610,9 +613,13 @@ model Ticket {
   reassignedFrom    Ticket?                  @relation("TicketReassignment")
   reassignmentOffer TicketReassignmentOffer?
   purchaseCode      PurchaseCode?
+  /// Orden de venta en línea que generó este boleto (null = taquilla/corporativo).
+  onlineOrderId     String?
+  onlineOrder       OnlineOrder?             @relation(fields: [onlineOrderId], references: [id])
 
   @@index([showtimeId])
   @@index([clientId])
+  @@index([onlineOrderId])
   @@map("tickets")
 }
 
@@ -649,4 +656,121 @@ model AuditLog {
   client Client? @relation(fields: [clientId], references: [id])
 
   @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Venta en línea (ver docs/venta-en-linea.md)
+// ---------------------------------------------------------------------------
+
+enum OnlineOrderStatus {
+  /// Butacas apartadas, esperando el pago (n1co).
+  PENDING_PAYMENT
+  PAID
+  /// Venció sin pago: el pago se canceló en n1co y las butacas se liberaron.
+  EXPIRED
+  /// El comprador la canceló antes de pagar.
+  CANCELLED
+  REFUND_PENDING
+  REFUNDED
+  /// Caso anómalo (p. ej. pago aprobado sin butacas): requiere revisión humana.
+  NEEDS_REVIEW
+}
+
+/// Orden de compra en línea. Las butacas se apartan en SeatHold con heldBy = "online:<id>".
+model OnlineOrder {
+  id                String            @id @default(cuid())
+  /// Código corto para soporte (MC-XXXXXX).
+  code              String            @unique
+  showtimeId        String
+  complexId         String
+  status            OnlineOrderStatus @default(PENDING_PAYMENT)
+  seatIds           String[]
+  quantity          Int
+  unitPrice         Decimal           @db.Decimal(10, 2)
+  discountPerSeat   Decimal           @default(0) @db.Decimal(10, 2)
+  total             Decimal           @db.Decimal(10, 2)
+  currency          String
+  customerName      String
+  customerEmail     String
+  customerPhone     String
+  clientId          String?
+  /// SHA-256 del token de acceso del comprador (el token en sí nunca se guarda).
+  accessTokenHash   String            @unique
+  queueEntryId      String?           @unique
+  paymentIntentId   String?           @unique
+  /// Token del payment intent para n1co.js (solo permite pagar este intent).
+  intentToken       String?
+  /// Último estado conocido del pago en n1co.
+  paymentStatus     String?
+  lastPaymentError  String?
+  authorizationCode String?
+  n1coOrderId       String?
+  refundId          String?
+  refundReason      String?
+  refundedAt        DateTime?
+  refundedById      String?
+  reviewReason      String?
+  /// Hash con sal de la IP (nunca la IP en claro).
+  ipHash            String?
+  acceptedRiskAt    DateTime?
+  expiresAt         DateTime
+  paidAt            DateTime?
+  closedAt          DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  showtime Showtime @relation(fields: [showtimeId], references: [id])
+  complex  Complex  @relation(fields: [complexId], references: [id])
+  client   Client?  @relation(fields: [clientId], references: [id])
+  tickets  Ticket[]
+
+  @@index([showtimeId, status])
+  @@index([status, expiresAt])
+  @@index([customerEmail])
+  @@index([customerPhone])
+  @@index([createdAt])
+  @@map("online_orders")
+}
+
+/// Sala de espera virtual de una función: contador de turnos emitidos y turno actual.
+model QueueState {
+  showtimeId     String   @id
+  issued         Int      @default(0)
+  serving        Int      @default(0)
+  lastAdvancedAt DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("queue_states")
+}
+
+/// Un turno en la sala de espera. Se usa una sola vez para crear una orden.
+model QueueEntry {
+  id         String    @id @default(cuid())
+  showtimeId String
+  number     Int
+  ipHash     String?
+  admittedAt DateTime?
+  /// Última señal de vida del comprador admitido (si cierra la pestaña, su cupo se libera).
+  lastSeenAt DateTime?
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([showtimeId, number])
+  @@index([showtimeId, admittedAt])
+  @@index([showtimeId, ipHash, createdAt])
+  @@map("queue_entries")
+}
+
+/// Eventos de webhook de la pasarela ya recibidos (idempotencia: un evento se procesa una vez).
+model PaymentWebhookEvent {
+  id              String    @id
+  provider        String    @default("n1co")
+  type            String
+  paymentIntentId String?
+  receivedAt      DateTime  @default(now())
+  processedAt     DateTime?
+  error           String?
+
+  @@index([paymentIntentId])
+  @@map("payment_webhook_events")
 }
