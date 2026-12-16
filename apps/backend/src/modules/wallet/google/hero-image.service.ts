@@ -50,7 +50,7 @@ export class HeroImageService {
 
     ctx.fillStyle = '#c7cede';
     ctx.font = '500 32px sans-serif';
-    ctx.fillText(`${stamps} de ${total} sellos`, 48, barY + barHeight + 56);
+    ctx.fillText(`${stamps} de ${total} visitas`, 48, barY + barHeight + 56);
 
     return canvas.toBuffer('image/png');
   }

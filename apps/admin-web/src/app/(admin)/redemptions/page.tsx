@@ -8,7 +8,14 @@ interface RedemptionRow {
   createdAt: string;
   costAtRedemption: string | null;
   client: { id: string; name: string; whatsapp: string };
-  reward: { id: string; name: string; stampsCost: number | null; pointsCost: number | null };
+  reward: {
+    id: string;
+    name: string;
+    stampsCost: number | null;
+    pointsCost: number | null;
+    everyNVisits: number | null;
+    tier: { name: string } | null;
+  };
   complex: { id: string; name: string } | null;
 }
 
@@ -64,8 +71,8 @@ export default function RedemptionsPage() {
               <th>Fecha</th>
               <th>Cliente</th>
               <th>Premio</th>
-              <th>Costo</th>
-              <th>Valor pagado (L.)</th>
+              <th>Cómo se ganó</th>
+              <th>Costo real (L.)</th>
               <th>Complejo</th>
             </tr>
           </thead>
@@ -80,10 +87,13 @@ export default function RedemptionsPage() {
                 </td>
                 <td>{redemption.reward?.name ?? '—'}</td>
                 <td>
-                  {redemption.reward?.stampsCost ? `${redemption.reward.stampsCost} sellos` : ''}
-                  {redemption.reward?.stampsCost && redemption.reward?.pointsCost ? ' · ' : ''}
-                  {redemption.reward?.pointsCost ? `${redemption.reward.pointsCost} pts` : ''}
-                  {!redemption.reward?.stampsCost && !redemption.reward?.pointsCost ? '—' : ''}
+                  {redemption.reward?.everyNVisits
+                    ? `Cada ${redemption.reward.everyNVisits} visitas`
+                    : redemption.reward?.tier
+                      ? `Nivel ${redemption.reward.tier.name}`
+                      : redemption.reward?.stampsCost
+                        ? `${redemption.reward.stampsCost} sellos (modelo anterior)`
+                        : '—'}
                 </td>
                 {/* Precio congelado al momento del canje — no el precio actual del premio, que puede haber cambiado. */}
                 <td>{redemption.costAtRedemption ? `L. ${Number(redemption.costAtRedemption).toFixed(2)}` : '—'}</td>

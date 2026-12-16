@@ -9,6 +9,8 @@ describe('ReportsService', () => {
     reward: { findMany: jest.Mock };
     whatsAppMessage: { count: jest.Mock };
     complex: { findMany: jest.Mock };
+    tier: { findMany: jest.Mock };
+    clientBenefit: { count: jest.Mock; aggregate: jest.Mock };
   };
 
   beforeEach(() => {
@@ -19,6 +21,11 @@ describe('ReportsService', () => {
       reward: { findMany: jest.fn() },
       whatsAppMessage: { count: jest.fn() },
       complex: { findMany: jest.fn() },
+      tier: { findMany: jest.fn().mockResolvedValue([]) },
+      clientBenefit: {
+        count: jest.fn().mockResolvedValue(0),
+        aggregate: jest.fn().mockResolvedValue({ _count: 0, _sum: { standaloneValueAtGrant: null, costAtGrant: null } }),
+      },
     };
     service = new ReportsService(prisma as never);
   });
@@ -175,9 +182,10 @@ describe('ReportsService', () => {
       });
       prisma.redemption.aggregate.mockResolvedValue({ _sum: { costAtRedemption: 150 } });
       prisma.reward.findMany.mockResolvedValue([
-        { name: 'Combo personal gratis', stampsCost: 8 },
-        { name: 'Entrada VIP', stampsCost: 12 },
+        { id: 'combo', name: 'Combo personal gratis', isActive: true, tierId: null, everyNVisits: 8 },
+        { id: 'vip', name: 'Entrada VIP', isActive: true, tierId: null, everyNVisits: 12 },
       ]);
+      prisma.clientBenefit.count.mockResolvedValue(1);
 
       const result = await service.getClientInsights('client-1');
 
@@ -187,7 +195,8 @@ describe('ReportsService', () => {
       expect(result.avgSpendPerVisit).toBe(125); // 500 / 4 visitas
       expect(result.segment).toBe('at_risk');
       expect(result.nextReward).toEqual({ name: 'Combo personal gratis', stampsCost: 8 });
-      expect(result.stampsToNextReward).toBe(5); // le faltan 5 sellos (8 - 3)
+      expect(result.stampsToNextReward).toBe(5); // le faltan 5 visitas (8 - 3)
+      expect(result.availableBenefits).toBe(1);
       expect(result.recommendation).toMatch(/recordatorio|promoción/i);
     });
   });
@@ -213,8 +222,8 @@ describe('ReportsService', () => {
       const result = await service.getRewardsRoi();
 
       expect(result.rewards).toEqual([
-        { rewardId: 'reward-1', name: 'Entrada 2D gratis', isActive: true, stampsCost: 5, pointsCost: null, currentUnitCost: 120, timesRedeemed: 4, totalCost: 420, costSharePercent: 84 },
-        { rewardId: 'reward-2', name: 'Combo personal gratis', isActive: true, stampsCost: 8, pointsCost: null, currentUnitCost: 80, timesRedeemed: 1, totalCost: 80, costSharePercent: 16 },
+        { rewardId: 'reward-1', name: 'Entrada 2D gratis', isActive: true, stampsCost: 5, pointsCost: null, everyNVisits: undefined, tierName: null, currentUnitCost: 120, timesRedeemed: 4, totalCost: 420, costSharePercent: 84 },
+        { rewardId: 'reward-2', name: 'Combo personal gratis', isActive: true, stampsCost: 8, pointsCost: null, everyNVisits: undefined, tierName: null, currentUnitCost: 80, timesRedeemed: 1, totalCost: 80, costSharePercent: 16 },
       ]);
       expect(result.totalCost).toBe(500); // 420 + 80, NO 120*4 + 80*1 = 560
       expect(result.totalRevenue).toBe(8000);
@@ -421,6 +430,48 @@ describe('ReportsService', () => {
       const result = await service.getAlerts();
 
       expect(result.alerts).toEqual([]);
+    });
+  });
+
+  describe('getDeferredRevenue (NIIF 15)', () => {
+    it('calcula pasivo vigente, tasa de canje histórica, pasivo esperado y derechos en formación', async () => {
+      const prismaAny = prisma as unknown as Record<string, Record<string, jest.Mock>>;
+      prismaAny.clientBenefit.updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      prismaAny.clientBenefit.groupBy = jest
+        .fn()
+        // vigentes por premio
+        .mockResolvedValueOnce([{ rewardId: 'upgrade', _count: 10, _sum: { standaloneValueAtGrant: 600, costAtGrant: 250 } }])
+        // históricos: 3 canjeados, 1 vencido → tasa 75%
+        .mockResolvedValueOnce([
+          { rewardId: 'upgrade', status: 'REDEEMED', _count: 3 },
+          { rewardId: 'upgrade', status: 'EXPIRED', _count: 1 },
+        ]);
+      prisma.clientBenefit.aggregate
+        .mockResolvedValueOnce({ _count: 12, _sum: { standaloneValueAtGrant: 720 } }) // otorgados en el periodo
+        .mockResolvedValueOnce({ _count: 3, _sum: { standaloneValueAtGrant: 180 } }) // canjeados
+        .mockResolvedValueOnce({ _count: 1, _sum: { standaloneValueAtGrant: 60 } }); // vencidos (breakage)
+      prisma.reward.findMany.mockResolvedValue([
+        { id: 'upgrade', name: 'Upgrade de combo', isActive: true, everyNVisits: 5, tierId: null, standaloneValue: 60, monetaryValue: 25 },
+      ]);
+      // 2 clientes: uno con 2 de 5 visitas (40%), otro con 5 (0% — ya lo recibió)
+      prisma.client.findMany.mockResolvedValue([{ stamps: 2 }, { stamps: 5 }]);
+
+      const result = await service.getDeferredRevenue();
+
+      expect(result.totals.outstandingCount).toBe(10);
+      expect(result.totals.outstandingValue).toBe(600);
+      expect(result.rewards[0].redemptionRateUsed).toBe(75);
+      expect(result.totals.expectedLiability).toBe(450); // 600 × 75%
+      expect(result.totals.inProgressValue).toBe(18); // 0.4 × 60 × 75%
+      expect(result.movement).toEqual({
+        grantedCount: 12,
+        grantedValue: 720,
+        redeemedCount: 3,
+        redeemedValue: 180,
+        expiredCount: 1,
+        expiredValue: 60,
+      });
+      expect(result.warnings).toEqual([]);
     });
   });
 });

@@ -3,6 +3,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { WalletService } from '../wallet/wallet.service';
 import { WhatsappService } from '../whatsapp/whatsapp.service';
+import { VisitsService } from '../visits/visits.service';
+import { CardsService } from '../cards/cards.service';
 import { EnrollClientDto } from './dto/enroll-client.dto';
 import { RegisterVisitDto } from './dto/register-visit.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
@@ -15,6 +17,8 @@ export class ClientsService {
     private readonly loyaltyService: LoyaltyService,
     private readonly walletService: WalletService,
     private readonly whatsappService: WhatsappService,
+    private readonly visitsService: VisitsService,
+    private readonly cardsService: CardsService,
   ) {}
 
   /** Busca por WhatsApp (identificador natural vía NFC/QR) para no repetir el enrolamiento. */
@@ -43,6 +47,7 @@ export class ClientsService {
         name: dto.name,
         whatsapp: dto.whatsapp,
         birthDate: dto.birthDate ? new Date(dto.birthDate) : null,
+        dniLast4: dto.dniLast4 ?? null,
       },
     });
 
@@ -50,8 +55,11 @@ export class ClientsService {
     return client;
   }
 
-  /** RF-04/RF-05: visitas siguientes solo suman sello/puntos y refrescan el wallet pass. */
-  async registerVisit(clientId: string, dto: RegisterVisitDto) {
+  /**
+   * RF-04/RF-05: suma una visita SOLO si hay una compra real detrás — el QR único del boleto o
+   * factura (se quema al usarse) o el número de factura que digita el cajero. Tope: 1 visita al día.
+   */
+  async registerVisit(clientId: string, dto: RegisterVisitDto, actorId?: string) {
     const client = await this.prisma.client.findUnique({ where: { id: clientId } });
     if (!client || client.isDeleted) {
       throw new NotFoundException('Cliente no encontrado');
@@ -62,34 +70,25 @@ export class ClientsService {
       throw new BadRequestException(`Complejo "${dto.complexId}" no válido o no seleccionado`);
     }
 
-    const { stampsEarned, pointsEarned } = await this.loyaltyService.calculateEarnings(dto.amountSpent ?? 0);
+    if (dto.purchaseCode) {
+      return this.visitsService.claimCode(dto.purchaseCode, clientId, 'CAJA_QR');
+    }
+    if (dto.invoiceNumber) {
+      return this.visitsService.registerInvoiceVisit(
+        clientId,
+        { complexId: dto.complexId, invoiceNumber: dto.invoiceNumber, amount: dto.amountSpent },
+        actorId,
+      );
+    }
+    throw new BadRequestException(
+      'Para sumar una visita escanea el QR del boleto/factura o digita el número de factura (los puntos solo entran con una compra real)',
+    );
+  }
 
-    const [, updatedClient] = await this.prisma.$transaction([
-      this.prisma.visit.create({
-        data: {
-          clientId,
-          complexId: dto.complexId,
-          stampsEarned,
-          pointsEarned,
-          amountSpent: dto.amountSpent,
-          channel: dto.channel ?? 'NFC',
-        },
-      }),
-      this.prisma.client.update({
-        where: { id: clientId },
-        data: {
-          stamps: { increment: stampsEarned },
-          points: { increment: pointsEarned },
-          totalSpent: { increment: dto.amountSpent ?? 0 },
-          lastVisitAt: new Date(),
-        },
-      }),
-    ]);
-
-    await this.walletService.pushUpdate(clientId);
-    await this.whatsappService.schedulePostVisitMessage(clientId);
-
-    return updatedClient;
+  /** Identifica al cliente por QR del Wallet, tarjeta física o chip NFC. */
+  async resolve(code: string) {
+    const resolved = await this.cardsService.resolveClient(code);
+    return { ...resolved.client, identifiedBy: resolved.via, cardCode: 'cardCode' in resolved ? resolved.cardCode : null };
   }
 
   /** Edita datos del cliente (p. ej. nombre) y refresca el wallet pass ya emitido. */
@@ -104,6 +103,7 @@ export class ClientsService {
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.birthDate !== undefined ? { birthDate: new Date(dto.birthDate) } : {}),
+        ...(dto.dniLast4 !== undefined ? { dniLast4: dto.dniLast4 } : {}),
       },
     });
 
@@ -114,7 +114,7 @@ export class ClientsService {
 
   /** RF-20: historial de actividad por cliente. */
   async getHistory(clientId: string) {
-    const [visits, redemptions, whatsappMessages] = await Promise.all([
+    const [visits, redemptions, whatsappMessages, benefits, cards] = await Promise.all([
       this.prisma.visit.findMany({
         where: { clientId },
         orderBy: { createdAt: 'desc' },
@@ -129,8 +129,10 @@ export class ClientsService {
         },
       }),
       this.prisma.whatsAppMessage.findMany({ where: { clientId }, orderBy: { createdAt: 'desc' } }),
+      this.loyaltyService.listClientBenefits(clientId),
+      this.prisma.physicalCard.findMany({ where: { clientId }, orderBy: { createdAt: 'desc' } }),
     ]);
-    return { visits, redemptions, whatsappMessages };
+    return { visits, redemptions, whatsappMessages, benefits, cards };
   }
 
   /** NFR-07: derecho al olvido — baja lógica + registro de auditoría. */

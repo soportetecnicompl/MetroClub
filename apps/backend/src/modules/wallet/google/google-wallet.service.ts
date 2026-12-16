@@ -117,8 +117,8 @@ export class GoogleWalletService {
     if (!nextReward || !nextReward.stampsCost) {
       const dots = FILLED_STAMP.repeat(Math.max(stamps, 1));
       return {
-        shortLabel: 'Sellos · ¡premios listos! 🎉',
-        detailText: `${dots}  ¡Tienes premios listos para canjear! 🎉`,
+        shortLabel: 'Visitas · ¡sigue sumando! 🎬',
+        detailText: `${dots}  ¡Sigue sumando visitas para nuevos beneficios!`,
         total: null,
         rewardName: null,
       };
@@ -129,7 +129,7 @@ export class GoogleWalletService {
     const dots = FILLED_STAMP.repeat(filled) + EMPTY_STAMP.repeat(Math.max(total - filled, 0));
 
     return {
-      shortLabel: `Sellos (${stamps}/${total} → ${nextReward.name})`,
+      shortLabel: `Visitas (${stamps}/${total} → ${nextReward.name})`,
       detailText: `${dots}  ${stamps}/${total} → ${nextReward.name}`,
       total,
       rewardName: nextReward.name,
@@ -152,7 +152,10 @@ export class GoogleWalletService {
   }
 
   /** Crea/actualiza el loyaltyObject del cliente. Un PATCH aquí refleja el cambio en el pass ya guardado (RF-05). */
-  async upsertLoyaltyObject(client: Pick<Client, 'id' | 'name' | 'stamps' | 'points'>): Promise<string | null> {
+  async upsertLoyaltyObject(
+    client: Pick<Client, 'id' | 'name' | 'stamps' | 'points'>,
+    extra: { tierName?: string | null; availableBenefits?: number } = {},
+  ): Promise<string | null> {
     if (!this.isConfigured()) {
       this.logger.warn('Google Wallet no está configurado (GOOGLE_WALLET_ISSUER_ID / _SERVICE_ACCOUNT_JSON) — se omite.');
       return null;
@@ -169,19 +172,31 @@ export class GoogleWalletService {
       accountId: client.id,
       accountName: client.name,
       loyaltyPoints: { label: progress.shortLabel, balance: { int: client.stamps } },
-      secondaryLoyaltyPoints: { label: 'Puntos', balance: { int: client.points } },
+      // Mismo tipo `int` que antes (Google no permite cambiar el tipo del balance) — ahora
+      // cuenta beneficios por canjear en vez de puntos por gasto.
+      secondaryLoyaltyPoints: { label: 'Beneficios por canjear', balance: { int: extra.availableBenefits ?? 0 } },
       barcode: { type: 'QR_CODE', value: client.id, alternateText: this.memberCode(client.id) },
       heroImage: {
         sourceUri: { uri: this.buildHeroImageUrl(client, progress.total) },
         contentDescription: {
-          defaultValue: { language: 'es', value: `Progreso de sellos: ${client.stamps}` },
+          defaultValue: { language: 'es', value: `Visitas acumuladas: ${client.stamps}` },
         },
       },
       textModulesData: [
         {
           id: 'stamp_progress',
-          header: 'Progreso hacia tu próximo premio',
+          header: 'Progreso hacia tu próximo beneficio',
           body: progress.detailText,
+        },
+        {
+          id: 'tier',
+          header: 'Tu nivel',
+          body: extra.tierName ? `Nivel ${extra.tierName}` : 'Miembro MetroClub',
+        },
+        {
+          id: 'rules',
+          header: 'Cómo sumar',
+          body: 'Escanea el QR de tu boleto o factura (1 visita por día). Los beneficios vencen a los 30 días y se canjean en funciones de baja demanda.',
         },
       ],
     };
@@ -225,10 +240,10 @@ export class GoogleWalletService {
     const progress = await this.buildStampProgress(client.stamps);
     await this.sendNotification(
       client.id,
-      '¡Nuevo sello en tu MetroClub!',
+      '¡Visita sumada a tu MetroClub!',
       progress.rewardName
-        ? `Ya tienes ${client.stamps} sellos → ${progress.rewardName}`
-        : `Ya tienes ${client.stamps} sellos — ¡tienes premios listos para canjear! 🎉`,
+        ? `Llevas ${client.stamps} visitas → ${progress.rewardName}`
+        : `Llevas ${client.stamps} visitas. ¡Gracias por venir!`,
     );
   }
 
@@ -241,9 +256,18 @@ export class GoogleWalletService {
     const savings = monetaryValue ? ` (¡ahorraste L. ${monetaryValue.toFixed(2)}!)` : '';
     await this.sendNotification(
       client.id,
-      '¡Premio canjeado! 🎉',
-      `Canjeaste: ${rewardName}${savings}. Sellos: ${client.stamps} · Puntos: ${client.points}.`,
+      '¡Beneficio canjeado! 🎉',
+      `Canjeaste: ${rewardName}${savings}. Llevas ${client.stamps} visitas.`,
     );
+  }
+
+  /** Avisa que se desbloqueó un beneficio y hasta cuándo vale (vence a los N días). */
+  async notifyBenefitsUnlocked(clientId: string, benefits: Array<{ name: string; expiresAt: Date }>): Promise<void> {
+    if (!benefits.length) return;
+    const list = benefits
+      .map((b) => `${b.name} (vence ${b.expiresAt.toISOString().slice(0, 10)})`)
+      .join(', ');
+    await this.sendNotification(clientId, '¡Desbloqueaste un beneficio! 🎁', list);
   }
 
   /** Construye el link firmado "Guardar en Google Wallet" (JWT RS256, spec de Google). */

@@ -12,6 +12,19 @@ export class ReportsController {
     return this.reportsService.getDashboardSummary(complexId);
   }
 
+  /** NIIF 15: pasivo por beneficios vigentes, tasa de canje, breakage y movimiento del periodo. */
+  @Get('deferred-revenue')
+  getDeferredRevenue(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.reportsService.getDeferredRevenue({ from, to });
+  }
+
+  @Get('deferred-revenue/export')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="ingreso-diferido-niif15.csv"')
+  exportDeferredRevenue(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.reportsService.exportDeferredRevenueCsv({ from, to });
+  }
+
   @Get('clients/export')
   @Header('Content-Type', 'text/csv')
   @Header('Content-Disposition', 'attachment; filename="clientes-metroclub.csv"')

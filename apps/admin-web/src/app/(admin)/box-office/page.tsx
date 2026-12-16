@@ -59,6 +59,8 @@ interface Ticket {
   price: string;
   discountApplied: string;
   qrToken: string;
+  visitCode?: { code: string; url: string; autoClaimed: boolean };
+  loyaltyMessage?: string | null;
 }
 
 interface ScannedTicket {
@@ -347,14 +349,29 @@ export default function BoxOfficePage() {
           {tickets && (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <span style={{ fontSize: 16, fontWeight: 600 }}>Venta confirmada</span>
+              {tickets[0]?.loyaltyMessage && (
+                <span style={{ fontSize: 13, background: 'var(--background-page)', borderRadius: 'var(--radius-sm)', padding: '8px 12px' }}>
+                  MetroClub: {tickets[0].loyaltyMessage}
+                </span>
+              )}
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                 {tickets.map((ticket) => (
                   <div
                     key={ticket.id}
                     style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: 12, border: '1px solid var(--black-10)', borderRadius: 'var(--radius-sm)' }}
                   >
+                    <span style={{ fontSize: 11, color: 'var(--black-60)' }}>Entrada a sala</span>
                     <QrCanvas value={ticket.qrToken} />
                     <span style={{ fontSize: 13 }}>L. {Number(ticket.price).toFixed(2)}</span>
+                    {ticket.visitCode && (
+                      <>
+                        <span style={{ fontSize: 11, color: 'var(--black-60)', marginTop: 6 }}>
+                          {ticket.visitCode.autoClaimed ? 'Visita ya sumada al cliente' : 'Suma tu visita MetroClub'}
+                        </span>
+                        {!ticket.visitCode.autoClaimed && <QrCanvas value={ticket.visitCode.url} />}
+                        <span style={{ fontSize: 10, fontFamily: 'monospace' }}>{ticket.visitCode.code}</span>
+                      </>
+                    )}
                     {Number(ticket.discountApplied) > 0 && (
                       <span style={{ fontSize: 12, color: 'var(--success-150)' }}>
                         Ahorro MetroClub: L. {Number(ticket.discountApplied).toFixed(2)}

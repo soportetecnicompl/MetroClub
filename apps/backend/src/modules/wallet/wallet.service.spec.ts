@@ -6,6 +6,8 @@ describe('WalletService', () => {
   let prisma: {
     walletPass: { findMany: jest.Mock; findFirst: jest.Mock; create: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
     client: { findUniqueOrThrow: jest.Mock };
+    tier: { findFirst: jest.Mock };
+    clientBenefit: { count: jest.Mock };
     $transaction: jest.Mock;
   };
   let applePassService: { generate: jest.Mock };
@@ -18,6 +20,8 @@ describe('WalletService', () => {
   };
 
   const client = { id: 'client-1', name: 'Ana', stamps: 3, points: 40 };
+  // Nivel y beneficios vigentes que se muestran en el pase (en vez de puntos).
+  const extras = { tierName: 'Plata', availableBenefits: 2 };
 
   beforeEach(() => {
     prisma = {
@@ -29,6 +33,8 @@ describe('WalletService', () => {
         updateMany: jest.fn(),
       },
       client: { findUniqueOrThrow: jest.fn().mockResolvedValue(client) },
+      tier: { findFirst: jest.fn().mockResolvedValue({ name: 'Plata' }) },
+      clientBenefit: { count: jest.fn().mockResolvedValue(2) },
       $transaction: jest.fn((ops: unknown[]) => Promise.all(ops)),
     };
     applePassService = { generate: jest.fn() };
@@ -64,7 +70,7 @@ describe('WalletService', () => {
       expect(prisma.walletPass.create).toHaveBeenCalledWith({
         data: { clientId: 'client-1', platform: WalletPlatform.GOOGLE, serialNumber: 'google-client-1' },
       });
-      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client);
+      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client, extras);
       expect(result).toEqual([
         { id: 'pass-apple', platform: WalletPlatform.APPLE },
         { id: 'pass-google', platform: WalletPlatform.GOOGLE },
@@ -112,7 +118,7 @@ describe('WalletService', () => {
 
       await service.pushUpdate('client-1');
 
-      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client);
+      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client, extras);
       expect(googleWalletService.notifyStampAdded).toHaveBeenCalledWith(client);
       expect(applePushService.notifyDevice).toHaveBeenCalledWith('token-1', 'pass.hn.metrocinemas.metroclub');
       expect(applePushService.notifyDevice).toHaveBeenCalledWith('token-2', 'pass.hn.metrocinemas.metroclub');
@@ -131,7 +137,7 @@ describe('WalletService', () => {
 
       await service.pushRedemptionUpdate('client-1', 'Entrada 2D gratis', 150);
 
-      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client);
+      expect(googleWalletService.upsertLoyaltyObject).toHaveBeenCalledWith(client, extras);
       expect(googleWalletService.notifyRedemption).toHaveBeenCalledWith(client, 'Entrada 2D gratis', 150);
       expect(prisma.walletPass.updateMany).toHaveBeenCalledWith({
         where: { clientId: 'client-1' },
@@ -148,7 +154,7 @@ describe('WalletService', () => {
 
       const result = await service.generateApplePassFile('client-1');
 
-      expect(applePassService.generate).toHaveBeenCalledWith({ client, walletPass: applePass });
+      expect(applePassService.generate).toHaveBeenCalledWith({ client, walletPass: applePass, ...extras });
       expect(result).toEqual(Buffer.from('pkpass'));
     });
 

@@ -32,8 +32,7 @@ type SortBy = 'stamps' | 'points' | 'lastVisitAt' | 'createdAt' | 'totalSpent';
 const SORT_OPTIONS: { value: SortBy; label: string }[] = [
   { value: 'lastVisitAt', label: 'Última visita' },
   { value: 'totalSpent', label: 'Gasto total' },
-  { value: 'stamps', label: 'Sellos' },
-  { value: 'points', label: 'Puntos' },
+  { value: 'stamps', label: 'Visitas' },
   { value: 'createdAt', label: 'Más nuevos' },
 ];
 
@@ -200,8 +199,7 @@ function ClientsPageInner() {
               <th>Nombre</th>
               <th>WhatsApp</th>
               <th>Segmento</th>
-              <th>Sellos</th>
-              <th>Puntos</th>
+              <th>Visitas</th>
               <th>Gasto total</th>
               <th>Visitas</th>
               <th>Canjes</th>
@@ -223,7 +221,6 @@ function ClientsPageInner() {
                   </span>
                 </td>
                 <td>{client.stamps}</td>
-                <td>{client.points}</td>
                 <td>L. {Number(client.totalSpent).toFixed(2)}</td>
                 <td>{client._count.visits}</td>
                 <td>{client._count.redemptions}</td>
@@ -232,7 +229,7 @@ function ClientsPageInner() {
             ))}
             {result && result.data.length === 0 && (
               <tr>
-                <td colSpan={9} style={{ color: 'var(--black-60)' }}>
+                <td colSpan={8} style={{ color: 'var(--black-60)' }}>
                   No se encontraron clientes.
                 </td>
               </tr>

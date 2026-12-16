@@ -4,16 +4,39 @@
   "installCommand": "npm install",
   "functions": {
     "api/index.ts": {
-      "maxDuration": 30
+      "maxDuration": 60
     }
   },
   "rewrites": [
-    { "source": "/(.*)", "destination": "/api" }
+    {
+      "source": "/(.*)",
+      "destination": "/api"
+    }
   ],
   "crons": [
-    { "path": "/api/internal/cron/birthday-greetings", "schedule": "0 15 * * *" },
-    { "path": "/api/internal/cron/win-back-campaigns", "schedule": "0 16 * * *" },
-    { "path": "/api/internal/cron/release-expired-holds", "schedule": "*/10 * * * *" },
-    { "path": "/api/internal/cron/evaluate-showtimes", "schedule": "*/15 * * * *" }
+    {
+      "path": "/api/internal/cron/birthday-greetings",
+      "schedule": "0 15 * * *"
+    },
+    {
+      "path": "/api/internal/cron/win-back-campaigns",
+      "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/internal/cron/release-expired-holds",
+      "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/internal/cron/evaluate-showtimes",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/internal/cron/online-orders-sweep",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/internal/cron/expire-benefits",
+      "schedule": "0 7 * * *"
+    }
   ]
 }

@@ -44,3 +44,16 @@ export function describeError(err: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+/** Descarga un archivo (p. ej. CSV) de un endpoint protegido con el token de la sesión. */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const token = getToken();
+  const res = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, `Error ${res.status} al descargar ${filename}`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}

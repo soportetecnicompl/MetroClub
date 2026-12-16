@@ -31,6 +31,8 @@ interface DashboardSummary {
   totalRedemptionCost: number;
   pointsOutstanding: number;
   stampsOutstanding: number;
+  benefitsOutstandingCount: number;
+  benefitsOutstandingValue: number;
   clientsBySegment: ClientsBySegment;
   redemptionRate: number;
   lifetimeRevenue: number;
@@ -70,15 +72,15 @@ interface Alert {
 const TILES: { key: keyof DashboardSummary; label: string; format?: (v: number) => string }[] = [
   { key: 'activeClients', label: 'Clientes activos' },
   { key: 'totalVisits', label: 'Visitas registradas' },
-  { key: 'totalRedemptions', label: 'Premios canjeados' },
+  { key: 'totalRedemptions', label: 'Beneficios canjeados' },
   { key: 'newClientsThisMonth', label: 'Clientes nuevos (mes)' },
   { key: 'retentionRate', label: 'Tasa de retorno', format: (v) => `${v}%` },
   { key: 'avgVisitsPerClient', label: 'Visitas promedio / cliente' },
   { key: 'redemptionRate', label: 'Tasa de canje', format: (v) => `${v}%` },
   { key: 'lifetimeRevenue', label: 'Ingresos de la base (L.)', format: (v) => `L. ${v.toFixed(2)}` },
   { key: 'totalRedemptionCost', label: 'Costo del programa (L.)', format: (v) => `L. ${v.toFixed(2)}` },
-  { key: 'pointsOutstanding', label: 'Puntos sin canjear' },
-  { key: 'stampsOutstanding', label: 'Sellos sin canjear' },
+  { key: 'benefitsOutstandingCount', label: 'Beneficios vigentes sin canjear' },
+  { key: 'benefitsOutstandingValue', label: 'Pasivo de beneficios (L.)', format: (v) => `L. ${v.toFixed(2)}` },
   { key: 'reviewsRequested', label: 'Reseñas solicitadas' },
 ];
 

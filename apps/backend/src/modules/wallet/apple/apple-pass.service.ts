@@ -9,6 +9,8 @@ const MODEL_PATH = path.join(__dirname, 'model.pass');
 
 export interface ApplePassInput {
   client: Pick<Client, 'id' | 'name' | 'stamps' | 'points'>;
+  tierName?: string | null;
+  availableBenefits?: number;
   walletPass: Pick<WalletPass, 'serialNumber' | 'authToken'>;
 }
 
@@ -75,13 +77,16 @@ export class ApplePassService {
 
     pass.type = 'storeCard';
     pass.setBarcodes({ format: 'PKBarcodeFormatQR', message: input.client.id, messageEncoding: 'iso-8859-1' });
-    pass.headerFields.push({ key: 'points', label: 'Puntos', value: input.client.points });
-    pass.primaryFields.push({ key: 'stamps', label: 'Sellos', value: `${input.client.stamps}` });
+    pass.headerFields.push({ key: 'tier', label: 'Nivel', value: input.tierName ?? 'Miembro' });
+    pass.primaryFields.push({ key: 'stamps', label: 'Visitas', value: `${input.client.stamps}` });
     pass.secondaryFields.push({ key: 'name', label: 'Cliente', value: input.client.name });
+    pass.secondaryFields.push({ key: 'benefits', label: 'Beneficios por canjear', value: `${input.availableBenefits ?? 0}` });
     pass.backFields.push({
       key: 'terms',
       label: 'Metrocinemas',
-      value: 'Tarjeta de fidelización MetroClub. Consulta reglas y premios en tu complejo.',
+      value:
+        'MetroClub: escanea el QR de tu boleto o factura para sumar visitas (máximo 1 por día). ' +
+        'Tus beneficios vencen a los 30 días y se canjean en funciones de baja demanda.',
     });
 
     return pass.getAsBuffer();

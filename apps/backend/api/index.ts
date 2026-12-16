@@ -2,9 +2,9 @@ import 'reflect-metadata';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
-import { ValidationPipe } from '@nestjs/common';
 import express, { type Express } from 'express';
 import { AppModule } from '../src/app.module';
+import { configureApp } from '../src/bootstrap';
 
 /**
  * Entrypoint serverless para Vercel. A diferencia de src/main.ts (proceso
@@ -16,10 +16,9 @@ let cachedApp: Express | null = null;
 
 async function bootstrap(): Promise<Express> {
   const expressApp = express();
-  const app = await NestFactory.create(AppModule, new ExpressAdapter(expressApp));
-  app.enableCors();
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
-  app.setGlobalPrefix('api');
+  // rawBody: el webhook de n1co se verifica sobre el cuerpo exacto recibido.
+  const app = await NestFactory.create(AppModule, new ExpressAdapter(expressApp), { rawBody: true });
+  configureApp(app);
   await app.init();
   return expressApp;
 }

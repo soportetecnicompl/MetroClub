@@ -20,6 +20,7 @@ describe('BoxOfficeService', () => {
     $transaction: jest.Mock;
   };
   let ticketQr: { sign: jest.Mock; verify: jest.Mock };
+  let visitsService: { issueCode: jest.Mock; claimUrl: jest.Mock; claimCode: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -31,7 +32,12 @@ describe('BoxOfficeService', () => {
       $transaction: jest.fn((cb: (tx: unknown) => unknown) => cb(prisma)),
     };
     ticketQr = { sign: jest.fn().mockReturnValue('signed-token'), verify: jest.fn() };
-    service = new BoxOfficeService(prisma as never, ticketQr as never);
+    visitsService = {
+      issueCode: jest.fn().mockImplementation(() => Promise.resolve({ code: `MV-${Math.random()}`, expiresAt: new Date() })),
+      claimUrl: jest.fn((code: string) => `https://web/sumar?c=${code}`),
+      claimCode: jest.fn().mockResolvedValue({ client: { stamps: 3 }, benefits: [] }),
+    };
+    service = new BoxOfficeService(prisma as never, ticketQr as never, visitsService as never);
   });
 
   describe('holdSeat', () => {
@@ -83,6 +89,19 @@ describe('BoxOfficeService', () => {
       priceRule: { price: 100 },
     };
 
+    it('taquilla nunca convierte butacas apartadas por una compra en línea', async () => {
+      prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
+      prisma.seatHold.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.confirmSale({ showtimeId: 'showtime-1', seatIds: ['seat-1'], channel: 'BOX_OFFICE' } as never),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.seatHold.updateMany.mock.calls[0][0].where.OR).toEqual([
+        { heldBy: null },
+        { NOT: { heldBy: { startsWith: 'online:' } } },
+      ]);
+    });
+
     it('vende sin descuento cuando no hay cliente MetroClub', async () => {
       prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
       prisma.seatHold.updateMany.mockResolvedValue({ count: 1 });
@@ -96,6 +115,51 @@ describe('BoxOfficeService', () => {
 
       expect(ticket.price).toBe(100);
       expect(ticket.discountApplied).toBe(0);
+      // Cada boleto trae su QR único "Suma tu visita", pero sin cliente no se reclama solo.
+      expect(ticket.visitCode.code).toMatch(/^MV-/);
+      expect(visitsService.issueCode).toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'TICKET', complexId: 'complex-1', ticketId: ticket.id }),
+        prisma,
+      );
+      expect(visitsService.claimCode).not.toHaveBeenCalled();
+    });
+
+    it('con cliente identificado suma la visita sola con el primer boleto (los demás quedan para acompañantes)', async () => {
+      prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
+      prisma.client.findUnique.mockResolvedValue({ id: 'client-1', name: 'Ana' });
+      prisma.seatHold.updateMany.mockResolvedValue({ count: 2 });
+      prisma.ticket.create.mockImplementation((args) => Promise.resolve({ id: args.data.id, ...args.data }));
+
+      const tickets = await service.confirmSale({
+        showtimeId: 'showtime-1',
+        seatIds: ['seat-1', 'seat-2'],
+        clientId: 'client-1',
+        channel: 'BOX_OFFICE',
+      } as never);
+
+      expect(visitsService.claimCode).toHaveBeenCalledTimes(1);
+      expect(visitsService.claimCode).toHaveBeenCalledWith(tickets[0].visitCode.code, 'client-1', 'TAQUILLA');
+      expect(tickets[0].visitCode.autoClaimed).toBe(true);
+      expect(tickets[1].visitCode.autoClaimed).toBe(false);
+      expect(tickets[0].loyaltyMessage).toContain('+1 visita');
+    });
+
+    it('si el cliente ya sumó su visita del día, la venta igual se completa y se informa', async () => {
+      prisma.showtime.findUniqueOrThrow.mockResolvedValue(baseShowtime);
+      prisma.client.findUnique.mockResolvedValue({ id: 'client-1', name: 'Ana' });
+      prisma.seatHold.updateMany.mockResolvedValue({ count: 1 });
+      prisma.ticket.create.mockImplementation((args) => Promise.resolve({ id: args.data.id, ...args.data }));
+      visitsService.claimCode.mockRejectedValue(new ConflictException('máximo 1 visita al día'));
+
+      const [ticket] = await service.confirmSale({
+        showtimeId: 'showtime-1',
+        seatIds: ['seat-1'],
+        clientId: 'client-1',
+        channel: 'BOX_OFFICE',
+      } as never);
+
+      expect(ticket.id).toBeDefined();
+      expect(ticket.loyaltyMessage).toContain('máximo 1 visita al día');
     });
 
     it('aplica el descuento MetroClub automáticamente cuando el cliente está identificado', async () => {
